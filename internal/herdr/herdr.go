@@ -43,6 +43,7 @@ type Tab struct {
 type Client struct {
 	Paths paths.Paths
 	Exec  exec.Runner
+	Wait  func(time.Duration) // between looks for a new tab's terminal; nil = time.Sleep
 }
 
 // Inside reports whether taw-fleet runs in a Herdr terminal (its
@@ -80,7 +81,8 @@ func (c Client) Available(ctx context.Context) bool {
 }
 
 // Open opens the tab in the space of the terminal taw-fleet runs in, labels
-// it, and returns its terminal's id ("" when Herdr didn't say). ErrNotHere:
+// it, and returns its terminal's id ("" when it couldn't be told apart, and
+// then nothing is labelled). ErrNotHere:
 // not inside Herdr, or Herdr didn't answer.
 func (c Client) Open(ctx context.Context, t Tab) (string, error) {
 	if !slices.Contains(Kinds, t.Kind) {
@@ -101,6 +103,7 @@ func (c Client) Open(ctx context.Context, t Tab) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	before, listed := c.terminals(ctx)
 	res, err := c.run(ctx, app, "do", "tab.new", string(body))
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNotHere, err)
@@ -109,10 +112,97 @@ func (c Client) Open(ctx context.Context, t Tab) (string, error) {
 		return "", fmt.Errorf("%w: herdr-app do tab.new: %s", ErrNotHere, strings.TrimSpace(string(res.Stderr)+string(res.Stdout)))
 	}
 	id := terminalID(res.Stdout)
+	if id == "" && listed {
+		id = c.newTerminal(ctx, before, t)
+	}
 	if id != "" {
 		c.label(ctx, id, t)
 	}
 	return id, nil
+}
+
+// terminal is one terminal in `hc ls --json`; other keys are ignored.
+type terminal struct {
+	Address string   `json:"address"`
+	State   string   `json:"state"`
+	Argv    []string `json:"argv"`
+	Cwd     string   `json:"cwd"`
+}
+
+// terminals lists Herdr's terminals by address; false when hc didn't answer.
+func (c Client) terminals(ctx context.Context) (map[string]terminal, bool) {
+	hc, ok := c.tool("hc")
+	if !ok {
+		return nil, false
+	}
+	res, err := c.run(ctx, hc, "ls", "--json")
+	if err != nil || res.Code != 0 {
+		return nil, false
+	}
+	var doc struct {
+		Terminals []terminal `json:"terminals"`
+	}
+	if json.Unmarshal(res.Stdout, &doc) != nil {
+		return nil, false
+	}
+	out := make(map[string]terminal, len(doc.Terminals))
+	for _, t := range doc.Terminals {
+		if t.Address != "" {
+			out[t.Address] = t
+		}
+	}
+	return out, true
+}
+
+// newTerminal finds the tab's terminal: tab.new answers only {"ok":true},
+// so it's the live terminal that wasn't there before. With several, the
+// one running the tab's argv (else in its folder); none when that's still
+// unclear, so no other terminal is ever labelled.
+func (c Client) newTerminal(ctx context.Context, before map[string]terminal, t Tab) string {
+	wait := c.Wait
+	if wait == nil {
+		wait = time.Sleep
+	}
+	for try := 0; try < 10; try++ {
+		if try > 0 {
+			wait(200 * time.Millisecond)
+		}
+		now, ok := c.terminals(ctx)
+		if !ok {
+			return ""
+		}
+		var fresh []terminal
+		for addr, term := range now {
+			if _, old := before[addr]; !old && term.State == "live" {
+				fresh = append(fresh, term)
+			}
+		}
+		if id := pick(fresh, t); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func pick(fresh []terminal, t Tab) string {
+	if len(fresh) == 1 {
+		return fresh[0].Address
+	}
+	for _, match := range []func(terminal) bool{
+		func(x terminal) bool { return slices.Equal(x.Argv, t.Argv) },
+		func(x terminal) bool { return t.Folder != "" && x.Cwd == t.Folder },
+	} {
+		var hits []string
+		for _, x := range fresh {
+			if match(x) {
+				hits = append(hits, x.Address)
+			}
+		}
+		if len(hits) == 1 {
+			return hits[0]
+		}
+	}
+	return ""
 }
 
 // space is the Herdr space of the terminal taw-fleet runs in ("" unknown:
@@ -164,18 +254,14 @@ func (c Client) run(ctx context.Context, name string, args ...string) (exec.Resu
 }
 
 // terminalID reads the new tab's terminal id from tab.new's answer: a JSON
-// object with "terminal", "terminal_id" or "id" (at the top or one level
-// down), or a bare id.
+// object with "terminal", "terminal_id" or "terminalId", should Herdr ever
+// say it; today it answers {"ok":true}, and newTerminal finds it.
 func terminalID(out []byte) string {
-	out = []byte(strings.TrimSpace(string(out)))
 	var v any
 	if json.Unmarshal(out, &v) != nil {
-		if s := string(out); s != "" && !strings.ContainsAny(s, " \n{}") {
-			return s
-		}
 		return ""
 	}
-	for _, k := range []string{"terminal", "terminal_id", "terminalId", "id"} {
+	for _, k := range []string{"terminal", "terminal_id", "terminalId"} {
 		if id := find(v, k); id != "" {
 			return id
 		}
