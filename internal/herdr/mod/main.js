@@ -13,9 +13,15 @@
 // one that changes something asks first in Herdr's confirm dialog, then runs
 // with --yes; one that has to show you something before you decide (a preview,
 // a list, a review) asks in its tab, after showing it.
+//
+// Watch alerts (taw-fleet watch, each fleet's) show as Herdr toasts, beside
+// the Mac's notifications: one copy of the mod, the leader, reads each fleet's
+// `watch status --json` and toasts what's new; clicking one opens the
+// dashboard on its site. What was toasted is kept in shared state, so a copy
+// starting later, or Herdr after a restart, doesn't tell it again.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces, openOverlay, readTextFile, appHome, home, settings, window } from "herdr";
+import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces, openOverlay, readTextFile, appHome, home, settings, window, shared, setShared, watchFolder } from "herdr";
 
 const SCHEMA = 1;                 // the taw-fleet --json contract this mod reads
 const REFRESH_MS = 5 * 60 * 1000; // a scan reads every theme's git: gently
@@ -24,6 +30,21 @@ const TABLE = 560;                // columns; narrower is a block's cards
 // What a tab taw-fleet opens is for: its label is role=fleet-<kind>, never
 // role=fleet alone (that's the desk's own). taw-fleet's herdr.Kinds.
 const KINDS = ["chat", "handoff", "update", "work", "run"];
+
+// Watch alerts. ALERTS is the shared state every copy sees: {lead, beat,
+// seen: {fleet key: the newest alert's time told, ms}}. The leader beats
+// every ALERT_TICK; a copy takes over when the beat is older than LEAD_STALE.
+const ALERTS = "taw-fleet.alerts";
+const ALERT_TICK = 60 * 1000;
+const LEAD_STALE = 3 * 60 * 1000;
+const ALERT_MAX_AGE = 15 * 60 * 1000; // older news was told by the Mac's notification
+const ALERT_BURST = 4;                // more than this in one go: the rest as one toast
+// A toast's level by watch's event kind (taw-fleet's watch.Event.Kind).
+const LEVEL = {
+  "deploy.failed": "error", "ci.failed": "error", "production.down": "error",
+  "production.unverified": "warning",
+  "production.up": "success", "pr.ready": "success", "report.ready": "success",
+};
 
 // ---- reading taw-fleet --------------------------------------------------
 
@@ -68,8 +89,11 @@ const quiet = (p, empty) => p.catch((e) => { if (e instanceof SchemaError) throw
 
 // ---- small helpers -----------------------------------------------------
 
+// when is a taw-fleet time (Go's, with nanoseconds) in ms; 0 if none.
+const when = (at) => Date.parse(String(at ?? "").replace(/(\.\d{3})\d+/, "$1")) || 0;
+
 function ago(at) {
-  const t = Date.parse(at ?? "");
+  const t = when(at);
   if (!t) return "";
   const m = Math.max(0, Math.round((Date.now() - t) / 60000));
   if (m < 1) return "just now";
@@ -202,7 +226,7 @@ const titleOf = (a, r) => (typeof a.title === "function" ? a.title(r) : a.title)
 let copies = 0;
 
 export default class TawFleet extends View {
-  init(_props, cx) {
+  init(given, cx) {
     this.fleets = [];      // [{key, name, mark, info, args, sites, findings, live, feedback, prs, error}]
     this.error = null;     // what stops the whole view (schema, no taw-fleet)
     this.loading = false;
@@ -212,7 +236,10 @@ export default class TawFleet extends View {
     this.busy = {};        // site key → what runs in the background
     this.prs = {};         // fleet key → its pull requests, kept between quiet loads
     this.width = 0;
-    this.copy = `${Date.now().toString(36)}${++copies}`; // this copy's confirm tokens
+    this.copy = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${++copies}`; // this copy: confirm tokens, the alerts' leader
+    // A toast's click opens a dashboard on its site: props {fleet, site, theme}.
+    this.goto = given?.site ? { fleet: String(given.fleet ?? ""), site: String(given.site), theme: String(given.theme ?? "") } : null;
+    this.watching = new Map(); // folder → its FolderWatch, while leading
     this.asked = 0;
     this.pending = null;   // {token, fn}: what the confirm dialog runs
     this.handle = cx.focus_handle();
@@ -230,6 +257,7 @@ export default class TawFleet extends View {
       if (window()?.visible === false) { this.stale = true; return; }
       this.load(cx, false);
     });
+    cx.timer.every(ALERT_TICK, (cx) => this.alerts(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -243,6 +271,9 @@ export default class TawFleet extends View {
 
   async close() {
     this.note?.release();
+    this.stopWatching();
+    const s = /** @type {any} */ (shared(ALERTS));
+    if (s?.lead === this.copy) setShared(ALERTS, { ...s, lead: null, beat: 0 }); // another copy takes over
   }
 
   // load reads every fleet: fresh asks GitHub, production and BugSmash;
@@ -301,6 +332,7 @@ export default class TawFleet extends View {
         this.updated = Date.now();
         const rows = this.rows();
         if (!rows.some((r) => r.key === this.sel)) this.sel = rows[0]?.key ?? null;
+        if (this.goto) this.goTo(rows);
       } catch (e) {
         this.error = errText(e);
       } finally {
@@ -308,6 +340,111 @@ export default class TawFleet extends View {
         cx.notify();
       }
     });
+  }
+
+  // goTo selects and opens the site a toast's click asked for.
+  goTo(rows) {
+    const g = this.goto;
+    this.goto = null;
+    const ofSite = rows.filter((r) => r.fleet.key === g.fleet && r.site.slug === g.site);
+    const r = ofSite.find((x) => x.theme?.dir === g.theme) ?? ofSite[0];
+    if (!r) return;
+    this.sel = r.key;
+    this.open.add(r.key);
+    this.scroll.scroll_to_item(this.itemIndex(r.key));
+  }
+
+  // ---- watch alerts, as toasts ----
+
+  // alerts runs on every copy's tick; only the leader (the first copy to find
+  // no fresh leader) reads each fleet's watch and toasts what's new.
+  alerts(cx) {
+    if (!this.exe || this.alerting || !this.fleets.length) return;
+    const s = /** @type {any} */ (shared(ALERTS)) ?? {};
+    const now = Date.now();
+    if (s.lead && s.lead !== this.copy && now - (s.beat ?? 0) < LEAD_STALE) {
+      this.stopWatching();
+      return;
+    }
+    setShared(ALERTS, { ...s, lead: this.copy, beat: now });
+    this.alerting = true;
+    cx.spawn(async (cx) => {
+      try {
+        for (const f of this.fleets) await this.alertsOf(f, cx);
+      } finally {
+        this.alerting = false;
+      }
+    });
+  }
+
+  // alertsOf toasts a fleet's new alerts, read with that fleet's own args.
+  // The first read only notes where the fleet's alerts are.
+  async alertsOf(f, cx) {
+    let st;
+    try {
+      st = await tf(this.exe, [...f.args, "watch", "status", "--json"], 30000);
+    } catch (_) {
+      return; // the next tick asks again
+    }
+    if (typeof st.log === "string") this.watchFor(st.log.replace(/\/[^/]+$/, ""), cx);
+    const events = st.recent ?? [];
+    const newest = events.reduce((m, e) => Math.max(m, when(e.at)), 0);
+    const all = /** @type {any} */ (shared(ALERTS)) ?? {};
+    const seen = all.seen?.[f.key];
+    if (seen === undefined || newest > seen) {
+      setShared(ALERTS, { ...all, seen: { ...all.seen, [f.key]: Math.max(newest, seen ?? 0) || Date.now() } });
+    }
+    if (seen === undefined) return;
+    const now = Date.now();
+    const fresh = events.filter((e) => when(e.at) > seen && now - when(e.at) < ALERT_MAX_AGE).reverse(); // oldest first
+    const shown = fresh.length > ALERT_BURST ? fresh.slice(-(ALERT_BURST - 1)) : fresh;
+    const label = [f.mark, f.name].filter(Boolean).join(" "); // every alert names its fleet
+    if (shown.length < fresh.length) {
+      const more = fresh.length - shown.length;
+      notify({ title: `${label} · ${more} more alerts`, body: `${["taw-fleet", ...f.args, "watch", "status"].join(" ")} lists them all.`, level: "info", action: this.dashboardAction(f, "") });
+    }
+    for (const e of shown) {
+      const who = e.site ? ` · ${e.name || e.site}` : "";
+      notify({ title: `${label} · ${e.title}${who}`, body: e.body ?? "", level: LEVEL[e.kind] ?? "info", action: this.dashboardAction(f, e.site ?? "", e.theme ?? "") });
+    }
+  }
+
+  // dashboardAction opens the dashboard in a new tab (in the fleet's Herdr
+  // space), on the site when there is one.
+  dashboardAction(f, site, themeDir = "") {
+    /** @type {any} */
+    const args = { mod: "taw-fleet", name: "TAW Fleet" };
+    if (site) args.props = { fleet: f.key, site, theme: themeDir };
+    const space = this.spaceFor(f);
+    if (space) args.space = space;
+    return { name: "tab.new", args };
+  }
+
+  // watchFor wakes the leader when a fleet's watch writes its state, so a
+  // toast comes with the Mac's notification rather than up to a tick later.
+  watchFor(dir, cx) {
+    if (this.watching.has(dir)) return;
+    this.watching.set(dir, null);
+    cx.spawn(async (cx) => {
+      try {
+        for (;;) {
+          const w = watchFolder(dir);
+          this.watching.set(dir, w);
+          const got = await w;
+          if (!got.length || !this.watching.has(dir)) break; // cancelled
+          this.alerts(cx);
+        }
+      } catch (_) {
+        // no such folder yet: the tick still reads it
+      } finally {
+        this.watching.delete(dir);
+      }
+    });
+  }
+
+  stopWatching() {
+    for (const w of this.watching.values()) w?.cancel();
+    this.watching.clear();
   }
 
   rows() { return this.fleets.flatMap(rowsOf); }

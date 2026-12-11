@@ -838,8 +838,15 @@ and BugSmash again, and **r** reads every fleet again. Pull requests are read wh
 **L**. Colors come from your Herdr theme. Run `taw-fleet herdr install` again after upgrading
 taw-fleet; a mod that meets a newer schema says so instead of guessing.
 
-Watch alerts come next. Until the mod does everything the terminal dashboard does, and after, the
-terminal dashboard keeps working as it always has.
+**Watch alerts show as Herdr toasts**, beside the Mac's notifications: what `taw-fleet watch` tells
+(a failed deploy, a site down, new comments, an update ready…), each toast naming its fleet, red for
+bad news. Clicking one opens the dashboard on that site, in a new tab in the fleet's Herdr space. One
+copy of the mod tells them, however many are open, and nothing twice, even after Herdr restarts;
+news older than 15 minutes is left to the Mac's notification. More than four at once come as the
+newest three and one "N more". `taw-fleet watch test <site>` sends one, to see it arrive.
+
+Until the mod does everything the terminal dashboard does, and after, the terminal dashboard keeps
+working as it always has.
 
 ## AI apps (MCP)
 
@@ -1106,7 +1113,7 @@ the monthly report's uptime.
 ```bash
 taw-fleet watch install            # every 5 minutes, in the background (--every 10m)
 taw-fleet watch status             # on or off, the last check, what it told lately
-taw-fleet watch test awesome-company      # a notification now, to see it arrive and where a click goes
+taw-fleet watch test awesome-company      # a notification now (and a toast in Herdr), to see it arrive and where a click goes
 taw-fleet watch --once             # one check here (--json, --no-notify)
 taw-fleet watch                    # check every 5 minutes in this terminal, until ctrl+c
 taw-fleet watch uninstall          # stop

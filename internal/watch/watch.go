@@ -147,6 +147,28 @@ func Save(p paths.Paths, st State) error {
 	return os.Rename(tmp.Name(), f)
 }
 
+// remember puts events (newest first) ahead of what was told before, keeping
+// the newest keepRecent.
+func remember(recent []Event, events ...Event) []Event {
+	out := append(slices.Clone(events), recent...)
+	if len(out) > keepRecent {
+		out = out[:keepRecent]
+	}
+	return out
+}
+
+// Tell adds one event to what was told (State.Recent), as if a check had
+// found it: `taw-fleet watch test` uses it, so whatever reads the recent
+// events (the Herdr mod's toasts) shows the test too.
+func Tell(p paths.Paths, e Event) error {
+	st, err := Load(p)
+	if err != nil {
+		return err
+	}
+	st.Recent = remember(st.Recent, e)
+	return Save(p, st)
+}
+
 // Check compares the sites (with GitHub, production and comments applied)
 // against the last state, and returns the new state and what changed. Sites,
 // themes or checks seen for the first time only set the baseline: nothing is
@@ -271,10 +293,7 @@ func Check(prev State, sites []site.Site, now time.Time) (State, []Event) {
 	}
 	next.Uptime = prune(next.Uptime, now)
 	sort.SliceStable(events, func(i, j int) bool { return events[i].Loud() && !events[j].Loud() })
-	next.Recent = append(slices.Clone(events), prev.Recent...)
-	if len(next.Recent) > keepRecent {
-		next.Recent = next.Recent[:keepRecent]
-	}
+	next.Recent = remember(prev.Recent, events...)
 	return next, events
 }
 

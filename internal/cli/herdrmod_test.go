@@ -11,6 +11,7 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/paths"
+	"github.com/Relmaur/taw-fleet/internal/watch"
 )
 
 func TestHerdrInstall(t *testing.T) {
@@ -117,6 +118,22 @@ func TestModContract(t *testing.T) {
 		if !strings.Contains(call[1], "args") && !strings.HasPrefix(call[1], `"fleets"`) {
 			t.Errorf("a read without the fleet's args: %s", call[0])
 		}
+	}
+	// The toasts' levels name watch's own event kinds, and what they read of
+	// watch status --json is still there.
+	known := []string{watch.DeployFailed, watch.CIFailed, watch.UpdateReady, watch.ProductionDown,
+		watch.ProductionUp, watch.ProductionUnverified, watch.CommentsNew, watch.ReportReady}
+	level := regexp.MustCompile(`(?s)const LEVEL = \{(.*?)\};`).FindStringSubmatch(src)
+	if level == nil {
+		t.Fatal("main.js has no LEVEL")
+	}
+	for _, k := range regexp.MustCompile(`"([a-z]+\.[a-z]+)":`).FindAllStringSubmatch(level[1], -1) {
+		if !slices.Contains(known, k[1]) {
+			t.Errorf("LEVEL names %q, not a watch event kind", k[1])
+		}
+	}
+	if !strings.Contains(src, `"watch", "status", "--json"`) || !strings.Contains(src, "st.recent") || !strings.Contains(src, "st.log") {
+		t.Error("main.js no longer reads watch status --json's recent and log")
 	}
 	// Colors from theme() only; timers through cx; never role=fleet alone.
 	for _, bad := range []*regexp.Regexp{
