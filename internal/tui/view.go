@@ -78,6 +78,13 @@ func (m Model) header() string {
 	p := m.pal
 	muted := p.Fg(p.Muted)
 	left := " " + lipgloss.NewStyle().Bold(true).Foreground(p.Accent).Render(p.I.Logo+" taw-fleet")
+	if f := m.deps.Paths.Fleet; !f.Default && f.Name != "" {
+		name := f.Name
+		if f.Mark != "" {
+			name = f.Mark + " " + name
+		}
+		left += " " + lipgloss.NewStyle().Bold(true).Render("· "+name)
+	}
 	if m.deps.Version != "" {
 		left += " " + muted.Render(m.deps.Version)
 		if tag := m.rep.Latest[scan.LatestFleet]; tag != "" && m.deps.Version != "dev" && selfupdate.Newer(m.deps.Version, tag) {

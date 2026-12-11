@@ -11,12 +11,14 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/actions"
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/fleet"
+	"github.com/Relmaur/taw-fleet/internal/restore"
 )
 
 // writeFleet brings the fleet folder up to date (CLAUDE.md, .mcp.json, the
 // fleet skills) from the settings.
 func (d Deps) writeFleet(version string) (fleet.Folder, fleet.Result, error) {
-	f := fleet.Folder{Dir: d.Paths.FleetDir, Version: version, Settings: config.File(d.Paths), Home: d.Paths.Home}
+	f := fleet.Folder{Dir: d.Paths.FleetDir, Version: version, Settings: config.File(d.Paths), Home: d.Paths.Home,
+		Fleet: d.Paths.Fleet.Name, Args: d.Paths.Args(), Restore: restore.Store{Paths: d.Paths}.Root()}
 	exe, err := d.exePath()
 	if err != nil {
 		return f, fleet.Result{}, err

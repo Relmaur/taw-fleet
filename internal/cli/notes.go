@@ -12,7 +12,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/notes"
 	"github.com/Relmaur/taw-fleet/internal/render"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 )
 
 // notesFile is a site's notes file.
@@ -44,7 +43,7 @@ func newNotesCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}
@@ -68,7 +67,7 @@ func newNotesCmd(d Deps, g *globals) *cobra.Command {
 				if es == nil {
 					es = []notes.Entry{}
 				}
-				return writeJSON(out, struct {
+				return d.writeJSON(out, struct {
 					Site  string        `json:"site"`
 					File  string        `json:"file"`
 					Notes []notes.Entry `json:"notes"`
@@ -112,7 +111,7 @@ func addNote(cmd *cobra.Command, d Deps, slug, file string, words []string, by s
 	}
 	e.Text = strings.TrimSpace(e.Text)
 	if asJSON {
-		return writeJSON(cmd.OutOrStdout(), struct {
+		return d.writeJSON(cmd.OutOrStdout(), struct {
 			Site string      `json:"site"`
 			File string      `json:"file"`
 			Note notes.Entry `json:"note"`

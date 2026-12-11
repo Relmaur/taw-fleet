@@ -18,7 +18,6 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/launch"
 	"github.com/Relmaur/taw-fleet/internal/live"
 	"github.com/Relmaur/taw-fleet/internal/pagespeed"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/setup"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/wpremote"
@@ -41,14 +40,14 @@ func (d Deps) makeLaunch(ctx context.Context, g *globals, q, theme string, speed
 	if err != nil {
 		return launch.Data{}, "", err
 	}
-	s, _, err := scan.ResolveTheme(rep.Sites, q, theme)
+	s, _, err := rep.ResolveTheme(q, theme)
 	if err != nil {
 		return launch.Data{}, "", err
 	}
 	if !g.offline { // its deploy, from GitHub
 		github.ApplyRepos(rep.Sites, d.github(g).Repos(ctx, github.RepoNames([]site.Site{*s})))
 	}
-	s, t, err := scan.ResolveTheme(rep.Sites, q, theme)
+	s, t, err := rep.ResolveTheme(q, theme)
 	if err != nil {
 		return launch.Data{}, "", err
 	}
@@ -151,7 +150,7 @@ func newLaunchReportCmd(d Deps, g *globals) *cobra.Command {
 				}
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), struct {
+				return d.writeJSON(cmd.OutOrStdout(), struct {
 					launch.Data
 					Report string `json:"report"`
 				}{data, page})
@@ -204,7 +203,7 @@ func newCommentsLinkCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}

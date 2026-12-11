@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	osexec "os/exec"
+	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -196,7 +197,7 @@ func (d Deps) openWindow(cmd *cobra.Command, g *globals, force bool) bool {
 	}
 	path, err := exe()
 	if err == nil {
-		args := []string{"--window=false", "--in-window"}
+		args := append(d.Paths.Args(), "--window=false", "--in-window")
 		if g.offline {
 			args = append(args, "--offline")
 		}
@@ -327,7 +328,7 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 				// needs an *exec.Cmd: the one place the dashboard starts a process itself).
 				ctx := cmd.Context()
 				deps.DeploySetup = func(slug, theme string) *osexec.Cmd {
-					return osexec.CommandContext(ctx, exe, "deploy", "setup", slug, "--theme", theme) //nolint:gosec // taw-fleet itself
+					return osexec.CommandContext(ctx, exe, append(d.Paths.Args(), "deploy", "setup", slug, "--theme", theme)...) //nolint:gosec // taw-fleet itself
 				}
 			}
 			if claude, err := a.Claude(); err == nil {
@@ -347,13 +348,14 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 	_ = root.Flags().MarkHidden("at-login")
 	root.Flags().StringVar(&g.site, "site", "", "open the dashboard on this site, its details showing")
 	root.PersistentFlags().BoolVar(&g.offline, "offline", false, "don't ask GitHub for the newest versions (use the cache)")
+	addFleetFlags(root)
 	root.SetOut(d.Out)
 	root.SetErr(d.Err)
 	root.AddCommand(newVersionCmd(info), newListCmd(d, g), newTagCmd(d, g), newMovedCmd(d, g), newNotesCmd(d, g), newShowCmd(d, g), newDoctorCmd(d, g),
 		newOpenCmd(d, g), newHandoffCmd(d, g), newConfigCmd(d),
 		newSiteOpCmd(d, g, local.Start), newSiteOpCmd(d, g, local.Stop), newSiteOpCmd(d, g, local.Restart), newUnstickCmd(d, g), newWPRemoteCmd(d, g),
 		newWPCmd(d, g), newSyncCmd(d, g), newUpdateCmd(d, g), newInspectCmd(d, g),
-		newSelfUpdateCmd(info, d), newCreateCmd(d), newLiveCmd(d, g), newWorkCmd(d, g), newPRsCmd(d, g), newMergeCmd(d, g), newPullCmd(d, g), newRefreshCmd(d, g), newCommentsCmd(d, g), newBranchCmd(d, g), newMCPCmd(info, d), newWatchCmd(d, g), newRestoreCmd(d, g), newReportCmd(d, g), newChatCmd(d, g), newInitCmd(info, d), newReadyCmd(d, g), newRepoCmd(d, g), newDeployCmd(d, g), newLaunchReportCmd(d, g), newPublishCmd(d, g))
+		newSelfUpdateCmd(info, d), newCreateCmd(d), newLiveCmd(d, g), newWorkCmd(d, g), newPRsCmd(d, g), newMergeCmd(d, g), newPullCmd(d, g), newRefreshCmd(d, g), newCommentsCmd(d, g), newBranchCmd(d, g), newMCPCmd(info, d), newWatchCmd(d, g), newRestoreCmd(d, g), newReportCmd(d, g), newChatCmd(d, g), newInitCmd(info, d), newReadyCmd(d, g), newRepoCmd(d, g), newDeployCmd(d, g), newLaunchReportCmd(d, g), newPublishCmd(d, g), newFleetsCmd(d))
 	return root
 }
 
@@ -372,9 +374,19 @@ func newVersionCmd(info BuildInfo) *cobra.Command {
 // Execute runs the CLI and returns the process exit code.
 func Execute(info BuildInfo) int {
 	p, err := paths.Default()
+	if err == nil {
+		cwd, _ := os.Getwd()
+		p, err = SelectFleet(p, os.Args[1:], cwd)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "taw-fleet:", err)
 		return 1
+	}
+	// Every taw-fleet this one starts (a terminal, Claude's MCP server, a
+	// helper) works on the same fleet.
+	for _, kv := range p.Env() {
+		k, v, _ := strings.Cut(kv, "=")
+		_ = os.Setenv(k, v)
 	}
 	dark := style.IsDark(os.Getenv)
 	d := Deps{

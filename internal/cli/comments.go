@@ -145,7 +145,7 @@ func newCommentsCmd(d Deps, g *globals) *cobra.Command {
 				return printResolvePrompt(cmd, d, g, args[0], theme, res)
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), res)
+				return d.writeJSONAs(cmd.OutOrStdout(), "comments", res)
 			}
 			return renderComments(cmd.OutOrStdout(), d.palette(), targets, res, time.Now(), len(args) == 1)
 		},
@@ -168,7 +168,7 @@ func pickFeedbackTarget(ctx context.Context, d Deps, g *globals, targets []bugsm
 	offline.offline = true
 	rep, err := d.scanner(&offline).Run(ctx)
 	if err == nil {
-		if s, err := scan.Resolve(rep.Sites, q); err == nil {
+		if s, err := rep.Resolve(q); err == nil {
 			for _, t := range targets {
 				if t.Slug == s.Slug {
 					return t, nil
@@ -282,7 +282,7 @@ func newCommentsProjectsCmd(d Deps) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), ps)
+				return d.writeJSONAs(cmd.OutOrStdout(), "projects", ps)
 			}
 			cfg, _ := config.Load(d.Paths)
 			used := map[string]string{}

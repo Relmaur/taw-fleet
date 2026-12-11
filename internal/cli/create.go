@@ -120,7 +120,7 @@ func newCreateCmd(d Deps) *cobra.Command {
 				hidePassword(&sum)
 			}
 			if asJSON && !noPassword {
-				return writeJSON(out, sum.Report)
+				return d.writeJSON(out, sum.Report)
 			}
 			return printSummary(cmd, d, sum)
 		},

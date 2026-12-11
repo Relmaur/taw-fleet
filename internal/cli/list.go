@@ -56,7 +56,7 @@ func runList(cmd *cobra.Command, d Deps, g *globals, asJSON, all bool, tags []st
 		hidden = before - len(rep.Sites)
 	}
 	if asJSON {
-		return writeJSON(cmd.OutOrStdout(), rep)
+		return d.writeJSON(cmd.OutOrStdout(), rep)
 	}
 	return renderList(cmd.OutOrStdout(), d.palette(), rep, hidden)
 }

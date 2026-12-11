@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Relmaur/taw-fleet/internal/config"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/wpremote"
 )
 
@@ -133,7 +132,7 @@ func (d Deps) wpSite(cmd *cobra.Command, g *globals, name string) (slug, site st
 	if err != nil {
 		return "", "", err
 	}
-	s, err := scan.Resolve(rep.Sites, name)
+	s, err := rep.Resolve(name)
 	if err != nil {
 		return "", "", err
 	}

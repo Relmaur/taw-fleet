@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/actions"
 	"github.com/Relmaur/taw-fleet/internal/local"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/taw"
 )
@@ -71,7 +71,7 @@ func resolveForTask(cmd *cobra.Command, d Deps, g *globals, q, theme string) (*s
 	if err != nil {
 		return nil, site.Theme{}, nil, err
 	}
-	s, t, err := scan.ResolveTheme(rep.Sites, q, theme)
+	s, t, err := rep.ResolveTheme(q, theme)
 	return s, t, a, err
 }
 
@@ -118,7 +118,7 @@ func newSyncCmd(d Deps, g *globals) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), sum.Report)
+				return d.writeJSON(cmd.OutOrStdout(), sum.Report)
 			}
 			return printSummary(cmd, d, sum)
 		},
@@ -244,14 +244,16 @@ func newInspectCmd(d Deps, g *globals) *cobra.Command {
 				return err
 			}
 			if asJSON {
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), string(raw))
-				return err
+				if !json.Valid(raw) {
+					return fmt.Errorf("bin/taw inspect didn't print JSON")
+				}
+				return d.writeJSONAs(cmd.OutOrStdout(), "inspect", raw)
 			}
 			return renderInspect(cmd, d, t, raw)
 		},
 	}
 	cmd.Flags().StringVar(&theme, "theme", "", "which TAW theme, when the site has several")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print bin/taw inspect's JSON")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON (bin/taw inspect's, under \"inspect\")")
 	return cmd
 }
 

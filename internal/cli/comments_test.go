@@ -79,8 +79,11 @@ func TestComments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var res map[string]site.Feedback
-	if err := json.Unmarshal([]byte(out), &res); err != nil || res["acme"].Open != 2 || res["acme"].Project != "acme.mx" {
+	var res struct {
+		Schema   int                      `json:"schema"`
+		Comments map[string]site.Feedback `json:"comments"`
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.Schema != Schema || res.Comments["acme"].Open != 2 || res.Comments["acme"].Project != "acme.mx" {
 		t.Errorf("json: %v %+v", err, res)
 	}
 

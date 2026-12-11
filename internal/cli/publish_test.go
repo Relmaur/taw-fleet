@@ -21,7 +21,7 @@ func TestPublishCommands(t *testing.T) {
 		t.Errorf("history: %v %q", err, out)
 	}
 	out, err = run(t, p, "publish", "history", "acme", "--json")
-	if err != nil || strings.TrimSpace(out) != "[]" {
+	if err != nil || strings.TrimSpace(out) != "{\n  \"schema\": 1,\n  \"fleet\": \"default\",\n  \"published\": []\n}" {
 		t.Errorf("history --json: %v %q", err, out)
 	}
 }

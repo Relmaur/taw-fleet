@@ -9,7 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Relmaur/taw-fleet/internal/config"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 )
 
 // newTagCmd shows or sets a site's tags (tags under [sites.<site>]).
@@ -33,7 +32,7 @@ func newTagCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}

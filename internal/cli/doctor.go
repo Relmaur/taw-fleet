@@ -43,7 +43,7 @@ func newDoctorCmd(d Deps, g *globals) *cobra.Command {
 				d.applyRepos(cmd, g, &rep)
 			}
 			if len(args) == 1 {
-				s, err := scan.Resolve(rep.Sites, args[0])
+				s, err := rep.Resolve(args[0])
 				if err != nil {
 					return err
 				}
@@ -53,7 +53,7 @@ func newDoctorCmd(d Deps, g *globals) *cobra.Command {
 			clean := cleanSites(rep, findings)
 			if asJSON {
 				e, w, i := doctor.Counts(findings)
-				return writeJSON(cmd.OutOrStdout(), doctorJSON{
+				return d.writeJSON(cmd.OutOrStdout(), doctorJSON{
 					ScannedAt: rep.ScannedAt,
 					Counts:    map[string]int{"error": e, "warn": w, "info": i},
 					Findings:  nonNil(findings),

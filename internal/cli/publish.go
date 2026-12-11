@@ -12,7 +12,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/actions"
 	"github.com/Relmaur/taw-fleet/internal/review"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/site"
 )
 
@@ -75,10 +74,10 @@ func newPublishCmd(d Deps, g *globals) *cobra.Command {
 			}
 			if asJSON {
 				if !ok {
-					return writeJSON(cmd.OutOrStdout(), map[string]any{"nothing": sum.Headline})
+					return d.writeJSON(cmd.OutOrStdout(), map[string]any{"nothing": sum.Headline})
 				}
 				if decisions == "" && !yes {
-					return writeJSON(cmd.OutOrStdout(), pr.Page)
+					return d.writeJSON(cmd.OutOrStdout(), pr.Page)
 				}
 			} else if err := printSummary(cmd, d, sum); err != nil {
 				return err
@@ -104,7 +103,7 @@ func newPublishCmd(d Deps, g *globals) *cobra.Command {
 					return err
 				}
 				if asJSON {
-					return writeJSON(cmd.OutOrStdout(), map[string]any{"published": sum.Headline, "lines": sum.Lines})
+					return d.writeJSON(cmd.OutOrStdout(), map[string]any{"published": sum.Headline, "lines": sum.Lines})
 				}
 				return printSummary(cmd, d, sum)
 			}
@@ -210,7 +209,7 @@ func newPublishHistoryCmd(d Deps, g *globals) *cobra.Command {
 				if h == nil {
 					h = []actions.Published{}
 				}
-				return writeJSON(cmd.OutOrStdout(), h)
+				return d.writeJSONAs(cmd.OutOrStdout(), "published", h)
 			}
 			if len(h) == 0 {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No publishes yet: taw-fleet publish "+s.Slug)
@@ -244,6 +243,6 @@ func resolveSite(cmd *cobra.Command, d Deps, g *globals, q string) (*site.Site, 
 	if err != nil {
 		return nil, nil, err
 	}
-	s, err := scan.Resolve(rep.Sites, q)
+	s, err := rep.Resolve(q)
 	return s, a, err
 }

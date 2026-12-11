@@ -172,6 +172,17 @@ func (a *Actions) Claude() (string, error) {
 	return "", ErrNoClaude
 }
 
+// handoffDir holds the handoff prompts and launchers. Another fleet than
+// the default one keeps them in its own folder (.handoff): the update-all
+// coordinator works there, so its Claude Code runs under that fleet's
+// account, and nothing of that fleet lands in the shared cache.
+func (a *Actions) handoffDir() string {
+	if !a.Paths.Fleet.Default && a.Paths.FleetDir != "" {
+		return filepath.Join(a.Paths.FleetDir, ".handoff")
+	}
+	return filepath.Join(a.Paths.CacheDir, "handoff")
+}
+
 // Launched is a Claude Code window that was opened.
 type Launched struct {
 	Message string
@@ -186,7 +197,7 @@ type Launched struct {
 // Terminal the dashboard window then takes the left half of the screen and
 // Claude's window the right half.
 func (a *Actions) Launch(ctx context.Context, s site.Site, t site.Theme, p handoff.Prompt, beside string) (Launched, error) {
-	dir := filepath.Join(a.Paths.CacheDir, "handoff")
+	dir := a.handoffDir()
 	base := fmt.Sprintf("%s-%s-%s", safeName(s.Slug), safeName(t.Dir), a.now().Format("20060102-150405"))
 	ls := LaunchScript{Title: p.Title, Dir: t.RealPath,
 		Prompt: filepath.Join(dir, base+".md"), Done: filepath.Join(dir, base+".done")}
@@ -319,7 +330,18 @@ func (l LaunchScript) String() string {
 		b := l.Bounds
 		out += fmt.Sprintf(`osascript -e "tell application \"Terminal\" to set bounds of (first window whose tty is \"$(tty)\") to {%d, %d, %d, %d}" >/dev/null 2>&1`+"\n", b[0], b[1], b[2], b[3])
 	}
-	out += shq(l.Claude)
+	// Claude Code starts as `claude` from the shell's PATH, never as a
+	// resolved binary: the account follows the folder only when whatever
+	// PATH puts first (an account shim) picks it. The folder taw-fleet found
+	// it in comes last, for a shell whose PATH lacks it.
+	claude := shq(l.Claude)
+	if filepath.Base(l.Claude) == "claude" {
+		if filepath.IsAbs(l.Claude) {
+			out += `command -v claude >/dev/null 2>&1 || PATH="$PATH":` + shq(filepath.Dir(l.Claude)) + "\n"
+		}
+		claude = "claude"
+	}
+	out += claude
 	for _, arg := range l.Args {
 		out += " " + shq(arg)
 	}

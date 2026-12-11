@@ -160,7 +160,10 @@ func TestLaunchWritesScriptAndOpensTerminal(t *testing.T) {
 	if b, _ := os.ReadFile(promptFile); string(b) != "# do it\n" {
 		t.Errorf("prompt file = %q", b)
 	}
-	if !strings.Contains(string(script), "cd '"+th.RealPath+"' || exit 1") || !strings.Contains(string(script), "'"+claude+"' -- \"$(cat ") {
+	// claude by name (an account shim on PATH picks the account by folder);
+	// the folder taw-fleet found it in only when PATH has none.
+	if !strings.Contains(string(script), "cd '"+th.RealPath+"' || exit 1") || !strings.Contains(string(script), "\nclaude -- \"$(cat ") ||
+		!strings.Contains(string(script), `command -v claude >/dev/null 2>&1 || PATH="$PATH":'`+filepath.Dir(claude)+"'\n") {
 		t.Errorf("script:\n%s", script)
 	}
 }

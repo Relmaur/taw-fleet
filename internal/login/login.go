@@ -38,9 +38,18 @@ type Agent struct {
 	Exe    string // the taw-fleet the agent runs: Homebrew's link, so upgrades keep working
 }
 
+// Label is the agent's name in launchd: Label for the default fleet,
+// Label.<fleet> for another one, so each fleet has its own agent.
+func (a Agent) Label() string {
+	if a.Paths.Fleet.Default || a.Paths.Fleet.Name == "" {
+		return Label
+	}
+	return Label + "." + a.Paths.Fleet.Name
+}
+
 // Plist is the agent's file.
 func (a Agent) Plist() string {
-	return filepath.Join(a.Paths.Home, "Library", "LaunchAgents", Label+".plist")
+	return filepath.Join(a.Paths.Home, "Library", "LaunchAgents", a.Label()+".plist")
 }
 
 // Log is where the agent's output goes.
@@ -59,7 +68,7 @@ func (a Agent) Install() error {
 	if err := os.MkdirAll(filepath.Dir(a.Plist()), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(a.Plist(), plist(a.Exe, a.Log()), 0o644)
+	return os.WriteFile(a.Plist(), plist(a.Label(), a.Exe, a.Paths.Args(), a.Log()), 0o644)
 }
 
 // Uninstall removes the agent's file and unloads it (loaded since the last
@@ -68,7 +77,7 @@ func (a Agent) Uninstall(ctx context.Context) error {
 	if a.Runner != nil {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		_, _ = a.Runner.Run(ctx, exec.Spec{Name: "/bin/launchctl", Args: []string{"bootout", fmt.Sprintf("gui/%d/%s", a.UID, Label)}})
+		_, _ = a.Runner.Run(ctx, exec.Spec{Name: "/bin/launchctl", Args: []string{"bootout", fmt.Sprintf("gui/%d/%s", a.UID, a.Label())}})
 	}
 	if err := os.Remove(a.Plist()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -106,7 +115,7 @@ func exists(p string) bool {
 
 // plist is the agent's file: taw-fleet --at-login, once, when it's loaded
 // (at login).
-func plist(exe, log string) []byte {
+func plist(label, exe string, fleetArgs []string, log string) []byte {
 	esc := func(s string) string {
 		var e bytes.Buffer
 		_ = xml.EscapeText(&e, []byte(s))
@@ -117,10 +126,10 @@ func plist(exe, log string) []byte {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>` + Label + `</string>
+	<string>` + esc(label) + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>` + esc(exe) + `</string>
+		<string>` + esc(exe) + `</string>` + argStrings(esc, fleetArgs) + `
 		<string>` + Flag + `</string>
 	</array>
 	<key>RunAtLoad</key>
@@ -150,4 +159,13 @@ func program(data []byte) string {
 		return ""
 	}
 	return strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&#39;", "'", "&#34;", `"`).Replace(string(m[1]))
+}
+
+// argStrings are extra ProgramArguments (the fleet's --config <file>).
+func argStrings(esc func(string) string, args []string) string {
+	var b strings.Builder
+	for _, a := range args {
+		b.WriteString("\n\t\t<string>" + esc(a) + "</string>")
+	}
+	return b.String()
 }

@@ -13,7 +13,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/report"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/watch"
 )
@@ -45,12 +44,16 @@ func (d Deps) agent() (watch.Agent, error) {
 
 func (d Deps) notifier() watch.Notifier {
 	n := watch.Notifier{Runner: d.Runner, LookPath: d.Paths.LookPath}
+	if !d.Paths.Fleet.Default {
+		n.Fleet = d.Paths.Fleet.Name
+	}
 	if exe, err := d.exePath(); err == nil {
+		self := append([]string{exe}, d.Paths.Args()...)
 		n.Open = func(slug string) []string {
 			if slug == "" {
-				return []string{exe}
+				return self
 			}
-			return []string{exe, "--site", slug}
+			return append(slices.Clone(self), "--site", slug)
 		}
 	}
 	return n
@@ -205,7 +208,7 @@ func newWatchCmd(d Deps, g *globals) *cobra.Command {
 					if problems == nil {
 						problems = []string{}
 					}
-					if jerr := writeJSON(cmd.OutOrStdout(), map[string]any{"first": first, "events": events, "problems": problems}); jerr != nil {
+					if jerr := d.writeJSON(cmd.OutOrStdout(), map[string]any{"first": first, "events": events, "problems": problems}); jerr != nil {
 						return jerr
 					}
 					return err
@@ -347,7 +350,7 @@ func newWatchStatusCmd(d Deps) *cobra.Command {
 				if recent == nil {
 					recent = []watch.Event{}
 				}
-				return writeJSON(cmd.OutOrStdout(), map[string]any{
+				return d.writeJSON(cmd.OutOrStdout(), map[string]any{
 					"agent": ag, "every_seconds": int(ag.Every.Seconds()), "checked_at": st.Checked,
 					"clickable": clickable, "log": a.Log(), "recent": recent,
 				})
@@ -408,7 +411,7 @@ func newWatchTestCmd(d Deps, g *globals) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				s, err := scan.Resolve(rep.Sites, args[0])
+				s, err := rep.Resolve(args[0])
 				if err != nil {
 					return err
 				}

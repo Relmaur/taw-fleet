@@ -82,7 +82,7 @@ func (a *Actions) LaunchFleet(ctx context.Context, plan FleetPlan, findings map[
 	if len(plan.Themes) == 0 {
 		return Launched{}, ErrNothingToUpdate
 	}
-	dir := filepath.Join(a.Paths.CacheDir, "handoff", "fleet-"+a.now().Format("20060102-150405"))
+	dir := filepath.Join(a.handoffDir(), "fleet-"+a.now().Format("20060102-150405"))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Launched{}, err
 	}

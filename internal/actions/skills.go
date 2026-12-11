@@ -149,7 +149,7 @@ func orDash(s string) string {
 // (like Launch), with the prompt as its first message. kind names the files
 // ("comments" lets the dashboard ask BugSmash again when it exits).
 func (a *Actions) LaunchSkill(ctx context.Context, s site.Site, t site.Theme, kind string, p handoff.Prompt, beside string) (Launched, error) {
-	dir := filepath.Join(a.Paths.CacheDir, "handoff")
+	dir := a.handoffDir()
 	base := fmt.Sprintf("%s-%s-%s", safeName(s.Slug), safeName(kind), a.now().Format("20060102-150405"))
 	ls := LaunchScript{Title: p.Title, Dir: t.RealPath,
 		Prompt: filepath.Join(dir, base+".md"), Done: filepath.Join(dir, base+".done")}

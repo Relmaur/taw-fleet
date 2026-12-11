@@ -11,7 +11,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/notes"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 )
 
 // newMovedCmd shows, sets or clears a site's moved_to: the site left
@@ -37,7 +36,7 @@ func newMovedCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}
