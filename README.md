@@ -8,8 +8,9 @@ browser or the repo on GitHub.
 
 ![taw-fleet dashboard](docs/images/dashboard.png)
 
-> **v1.0.** Stable: the `--json` output and the `doctor` codes are a contract. Docs: the
-> [taw-fleet page](https://github.com/Relmaur/taw-docs/blob/main/taw-fleet.mdx) in taw-docs.
+> **v2.0.** Stable: the `--json` output ([schema 1](docs/json-contract.md)) and the `doctor` codes
+> are a contract. Docs: the [taw-fleet page](https://github.com/Relmaur/taw-docs/blob/main/taw-fleet.mdx)
+> in taw-docs.
 
 ## Install
 
@@ -136,7 +137,9 @@ taw-fleet version
 ```
 
 Every read command takes `--json` (for scripts and Claude sessions) and `--offline` (don't ask
-GitHub; use the cached newest versions).
+GitHub; use the cached newest versions). Every `--json` output is one object that starts with
+`"schema": 1` and `"fleet"` (the fleet it's about): [the contract](docs/json-contract.md) lists each
+command's fields. A reader should refuse a schema it doesn't know.
 
 ```
  ◆ taw-fleet v1.15.0  ·  ⌂ 8 sites  ·  ◧ 8 TAW themes  ·  ● 5 running  ·  ↑ 8 behind on taw/core       updated just now
@@ -534,6 +537,7 @@ A theme named `taw/gutenberg`, or a block theme (`wordpress-theme` with `theme.j
 | Variable | Effect |
 |---|---|
 | `TAW_FLEET_HOME` | Use another home folder (e.g. a copy of `sites.json` for testing) |
+| `TAW_FLEET_CONFIG` | The fleet's settings file (like `--config`; see [Fleets](#fleets)) |
 | `TAW_FLEET_THEME` | `light` or `dark`: the color palette (default: from `COLORFGBG`, else dark) |
 | `NO_COLOR` | No colors. Piped output and `--json` are never colored. |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Token for the newest-version lookup (else `gh auth token`, else none) |
@@ -704,6 +708,64 @@ words). Six checkpoints, each waiting for you, all the way to a reviewed product
 
 You can stop after any stage ("just build it in Local") and pick up later. Nothing about the project
 goes in the theme.
+
+## Fleets
+
+One Mac can hold more than one fleet: for example your own sites, and a site that belongs with a
+client's other work. A fleet is a settings file and the sites it holds. Each fleet sees only its own
+sites and keeps its own folder, notes, reports, watch state, restore points and companion key pins.
+Local's `sites.json`, the Keychain and `gh` stay shared.
+
+**The default fleet** is `~/.config/taw-fleet/config.toml`, as always, and keeps every folder where it
+was. Its `[fleet]` table is optional:
+
+```toml
+[fleet]
+name = "personal"       # shown in --json ("fleet") and in the dashboard; default "default"
+mark = "🌑"             # shown beside the name (optional)
+exclude = ["acme-site"] # every Local site but these (folder names)
+```
+
+**Another fleet** has its own settings file, `~/.config/taw-fleet/fleets/<name>.toml` (a file, or a
+link to one kept elsewhere). It needs a name and a folder, and says which sites it holds:
+
+```toml
+[fleet]
+name = "acme-studio"
+mark = "🟢"
+dir = "~/Work/Acme Studio/Fleet" # its fleet folder: CLAUDE.md, .mcp.json, skills, sites/, reports/
+include = ["acme-site"]          # only these Local sites
+
+[sites.acme-site]
+production_url = "https://acme.example"
+```
+
+Use `include` or `exclude`, not both. The folder can't be inside the default fleet's folder. The rest
+of its state goes under `fleets/<name>/` in taw-fleet's cache, data and settings folders.
+
+**Picking a fleet** (the first that applies):
+
+1. `--fleet <name>` or `--config <file>` on the command line;
+2. `$TAW_FLEET_CONFIG`;
+3. the working folder: inside a fleet's folder, or inside a Local site (or a theme linked into it)
+   that a fleet's `include` holds. So Claude working in a fleet's folder or in one of its themes
+   stays on that fleet when it runs a plain `taw-fleet` in a shell;
+4. the default fleet.
+
+```sh
+taw-fleet fleets                              # every fleet: its settings and folder
+taw-fleet --fleet acme-studio list            # one command on another fleet
+taw-fleet --fleet acme-studio init            # write its folder (its .mcp.json starts the server for it)
+taw-fleet --fleet acme-studio watch install   # its own background agent
+```
+
+A site outside the fleet is invisible: no command, MCP tool, report, watch check or update-all sees
+it, and its settings aren't read. Asking for it by name says it belongs to another fleet, and
+nothing more. `create` refuses a site the fleet wouldn't hold. Whatever taw-fleet starts (a new
+window, the chat's MCP server, `deploy setup`, a notification's click, the watch and login agents)
+works on the same fleet, and notifications name it. Claude Code always starts as `claude` from your
+`PATH`, in the theme's folder or the fleet's folder, so an account switcher on `PATH` can pick the
+account by folder; taw-fleet never picks one.
 
 ## AI apps (MCP)
 

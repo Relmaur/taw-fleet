@@ -12,12 +12,12 @@ Decision record: `docs/adr/0001-go-tui-for-the-local-taw-fleet.md`.
 |---|---|
 | `cmd/taw-fleet/main.go` | Entry point; `version`/`commit` are set by the release build, else read from Go's build info (`go install`) |
 | `internal/cli` | cobra commands (`list`, `show`, `doctor`, `version`); table or `--json`; global `--offline` |
-| `internal/paths` | Every filesystem root (`Home`, `LocalSupport`, `LocalApp`, `CacheDir`, `DataDir` for what must outlive a cache, …); `$TAW_FLEET_HOME` overrides `~` |
+| `internal/paths` | Every filesystem root (`Home`, `LocalSupport`, `LocalApp`, `CacheDir`, `DataDir` for what must outlive a cache, …); `$TAW_FLEET_HOME` overrides `~`. `fleet.go`: the fleet in effect (`Fleet`: name, mark, settings file, include/exclude, `Has(slug)`); `WithFleet(file)` (the default fleet keeps every classic folder; another needs `[fleet] name` + `dir` and gets `fleets/<name>` under cache, data and `ConfigDir`, always built from the `root` folders); `Args()`/`Env()` (what a taw-fleet started by this one needs); `FleetNames` (`SettingsDir/fleets/*.toml`). `Default()` applies `$TAW_FLEET_CONFIG`; `cli.SelectFleet` adds `--fleet`/`--config` and the working folder (`scan.FleetByFolder`) |
 | `internal/exec` | `Runner` (argument lists + context timeout), `OSRunner`, `FakeRunner` |
 | `internal/local` | Local's `sites.json`, `site-statuses.json`, MySQL sockets, bundled PHP/Composer/wp-cli; `GraphQL` (Local app API: live statuses, start/stop/restart); `WPSpec` |
 | `internal/composer` | `Detect` (TAW? CLASSIC or BLOCK?), installed/locked versions, semver helpers |
 | `internal/site` | The model: `Site`, `Theme`, `Status`, `ThemeKind`, `SourceError` |
-| `internal/scan` | `Source` (Local today), theme discovery, `Scanner` with `Enricher`s (git, core) and `Lookup`s (GitHub), `Resolve` |
+| `internal/scan` | `Source` (Local today), theme discovery, `Scanner` with `Enricher`s (git, core) and `Lookup`s (GitHub), `Resolve`. `LocalSource` leaves out every site `Paths.Fleet` doesn't hold and remembers their names (never printed), so `Report.Resolve`/`ResolveTheme` answer `ErrOtherFleet`: the CLI resolves through the report, never `scan.Resolve(rep.Sites, …)` |
 | `internal/git` | `Info` (read-only state of a theme repo), `ParseRemote` (incl. SSH host aliases) |
 | `internal/github` | Newest release tags, 1 h disk cache, stale-on-error, `--offline`, token discovery |
 | `internal/doctor` | Rules → `site.Finding` (stable codes, severity, fix). Rules read the report only |
@@ -80,8 +80,18 @@ Use glyphs from common fonts only: `◇` not `⇡`.
 
 Doctor codes are a contract like `--json`: add new ones freely, don't rename existing ones.
 
-`--json` output uses snake_case keys and is the scripting contract: add fields freely, don't
-rename or remove them without a major version.
+`--json` output uses snake_case keys and is the scripting contract (`docs/json-contract.md`, schema
+1). Every output goes through `Deps.writeJSON` (an object) or `writeJSONAs` (a list or a map by
+site, under a key); both put `"schema"` and `"fleet"` first. Add fields freely. Renaming or removing
+one, or changing a shape, bumps `cli.Schema` and needs a major version. Update the contract's table
+when an output changes.
+
+Fleets: a site the fleet doesn't hold is invisible everywhere. Read Local's sites only through
+`scan.NewLocalSource(paths)` and settings only through `config.Load` (both filter). Anything that
+starts taw-fleet again passes `Paths.Args()` (or `Env()`). Fleet-specific files go under
+`FleetDir`, `DataDir`, `CacheDir` or `ConfigDir`, never a fixed path. Claude Code starts as
+`claude` by name (`LaunchScript`), so an account switcher on PATH picks the account by folder;
+taw-fleet never chooses an account.
 
 ## Commands
 

@@ -37,7 +37,7 @@ func TestDefaultFleetKeepsClassicPaths(t *testing.T) {
 
 	// Its [fleet] table names it, moves its folder and leaves a site out, but
 	// its state stays where it was (no migration).
-	writeFile(t, p.SettingsFile(), "editor = \"code\"\n[fleet]\nname = \"personal\"\nmark = \"🌑\"\ndir = \"~/Fleet\"\nexclude = [\"parallel-plus\"]\n")
+	writeFile(t, p.SettingsFile(), "editor = \"code\"\n[fleet]\nname = \"personal\"\nmark = \"🌑\"\ndir = \"~/Fleet\"\nexclude = [\"acme-site\"]\n")
 	got, err = p.WithFleet("")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestDefaultFleetKeepsClassicPaths(t *testing.T) {
 	if got.Fleet.Name != "personal" || got.Fleet.Mark != "🌑" || got.FleetDir != filepath.Join(home, "Fleet") || got.DataDir != p.DataDir {
 		t.Errorf("named default = %+v", got)
 	}
-	if got.Fleet.Has("parallel-plus") || !got.Fleet.Has("acme") {
+	if got.Fleet.Has("acme-site") || !got.Fleet.Has("acme") {
 		t.Error("exclude")
 	}
 }
@@ -53,25 +53,25 @@ func TestDefaultFleetKeepsClassicPaths(t *testing.T) {
 func TestNamedFleetHasItsOwnState(t *testing.T) {
 	home := t.TempDir()
 	p := ForHome(home, nil)
-	file := p.NamedFleetFile("parallelstaff")
-	writeFile(t, file, "[fleet]\nname = \"parallelstaff\"\nmark = \"🟢\"\ndir = \"~/Work/PS/Fleet\"\ninclude = [\"parallel-plus\"]\n")
+	file := p.NamedFleetFile("acme-studio")
+	writeFile(t, file, "[fleet]\nname = \"acme-studio\"\nmark = \"🟢\"\ndir = \"~/Work/Acme/Fleet\"\ninclude = [\"acme-site\"]\n")
 	got, err := p.WithFleet(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Fleet.Default || got.Fleet.Name != "parallelstaff" || got.FleetDir != filepath.Join(home, "Work", "PS", "Fleet") {
+	if got.Fleet.Default || got.Fleet.Name != "acme-studio" || got.FleetDir != filepath.Join(home, "Work", "Acme", "Fleet") {
 		t.Errorf("fleet = %+v, dir %s", got.Fleet, got.FleetDir)
 	}
 	for name, pair := range map[string][2]string{
-		"cache":  {got.CacheDir, filepath.Join(p.CacheDir, "fleets", "parallelstaff")},
-		"data":   {got.DataDir, filepath.Join(p.DataDir, "fleets", "parallelstaff")},
-		"config": {got.ConfigDir, filepath.Join(p.SettingsDir, "fleets", "parallelstaff")},
+		"cache":  {got.CacheDir, filepath.Join(p.CacheDir, "fleets", "acme-studio")},
+		"data":   {got.DataDir, filepath.Join(p.DataDir, "fleets", "acme-studio")},
+		"config": {got.ConfigDir, filepath.Join(p.SettingsDir, "fleets", "acme-studio")},
 	} {
 		if pair[0] != pair[1] {
 			t.Errorf("%s = %s, want %s", name, pair[0], pair[1])
 		}
 	}
-	if !got.Fleet.Has("parallel-plus") || got.Fleet.Has("acme") {
+	if !got.Fleet.Has("acme-site") || got.Fleet.Has("acme") {
 		t.Error("include")
 	}
 	if a := got.Args(); !slices.Equal(a, []string{"--config", file}) {
@@ -80,7 +80,7 @@ func TestNamedFleetHasItsOwnState(t *testing.T) {
 	if e := got.Env(); !slices.Equal(e, []string{ConfigEnv + "=" + file}) {
 		t.Errorf("env = %v", e)
 	}
-	if n := p.FleetNames(); !slices.Equal(n, []string{"parallelstaff"}) {
+	if n := p.FleetNames(); !slices.Equal(n, []string{"acme-studio"}) {
 		t.Errorf("names = %v", n)
 	}
 }
