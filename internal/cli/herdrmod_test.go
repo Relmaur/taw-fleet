@@ -41,10 +41,10 @@ func TestHerdrInstall(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if strings.Join(names, " ") != "install.json main.js mod.json" {
+	if strings.Join(names, " ") != "icon.svg install.json main.js mod.json" {
 		t.Errorf("files = %v (no temporary file may stay)", names)
 	}
-	for _, name := range []string{"main.js", "mod.json"} {
+	for _, name := range []string{"main.js", "mod.json", "icon.svg"} {
 		got, _ := os.ReadFile(filepath.Join(dir, name))
 		want, _ := herdr.ModFile(name)
 		if string(got) != string(want) {
@@ -134,6 +134,17 @@ func TestModContract(t *testing.T) {
 	}
 	if !strings.Contains(src, `"watch", "status", "--json"`) || !strings.Contains(src, "st.recent") || !strings.Contains(src, "st.log") {
 		t.Error("main.js no longer reads watch status --json's recent and log")
+	}
+	// What the desk relies on (docs/json-contract.md, "Shared with the desk"):
+	// the shared records' names, the show command, the icon every toast has.
+	for _, want := range []string{`const ALERTS = "taw-fleet.alerts";`, `const SHOW = "taw-fleet.show";`, `c === "show"`,
+		`const ICON = "mods/` + herdr.ModName + `/icon.svg";`, `notify({ icon: ICON, ...n })`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("main.js lost %s", want)
+		}
+	}
+	if regexp.MustCompile(`[^.\w]notify\(\{`).MatchString(strings.Replace(src, `notify({ icon: ICON, ...n })`, "", 1)) {
+		t.Error("a notify() without the icon: use toast()")
 	}
 	// Colors from theme() only; timers through cx; never role=fleet alone.
 	for _, bad := range []*regexp.Regexp{

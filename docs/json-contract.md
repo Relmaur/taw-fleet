@@ -36,6 +36,7 @@ site's WordPress admin password (`--no-password` leaves it out).
 | `prs` | `themes`: `site`, `theme`, `github` (pull requests with CI, the deploy) |
 | `notes <site>` | `site`, `file`, `notes`; adding one: `site`, `file`, `note` |
 | `ready [site]` | `themes`: `site`, `theme`, `steps` (the SETUP checklist) |
+| `skills <site>` | `site`, `theme`, `skills`: `name`, `description`, `owner` (`taw`, `site`, or `taw-fleet` for a fleet skill, which runs in the fleet folder); `skills <site> <skill>` prints its first message (plain text) |
 | `restore <site>` | `site`, `keep`, `folder`, `points` |
 | `live [site]` | `production`: by site folder |
 | `comments [site]` | `comments`: by site folder |
@@ -61,6 +62,48 @@ named (asking for one by name fails: "this site belongs to another fleet").
 ```sh
 taw-fleet --fleet acme-studio list --json
 ```
+
+## Shared with Herdr's desk
+
+The TAW Fleet mod for Herdr keeps two records in Herdr's shared state (`shared` / `setShared`), and
+other mods (the desk) may read and write them. Their names, shapes and meanings stay as below; a
+change is announced first and noted in the History.
+
+**`taw-fleet.alerts`**: who toasts watch's alerts, and what was told.
+
+| Field | Meaning |
+|---|---|
+| `lead` | who posts the toasts: a mod copy's id, or another name (the desk uses `"desk"`); `null` = nobody |
+| `beat` | when the leader last checked (ms since the epoch). A mod copy takes over when it's older than 3 minutes; a copy that closes as leader sets `lead: null, beat: 0` |
+| `seen` | by fleet key (`"default"` for the default fleet, else its name): the newest alert's `at` already told (ms). The first read of a fleet only sets it |
+
+Toasts follow the same rules wherever they're posted: an alert newer than `seen` and at most 15
+minutes old; more than 4 at once become the newest 3 and one "N more"; the title is
+`<mark> <fleet> · <title> · <site name>`; the level by kind (`deploy.failed`, `ci.failed`,
+`production.down` error; `production.unverified` warning; `production.up`, `pr.ready`,
+`report.ready` success; others info); `icon: "mods/taw-fleet/icon.svg"`.
+
+**`taw-fleet.show`**: show a site in an open dashboard.
+
+| Field | Meaning |
+|---|---|
+| `fleet` | the fleet's key (`"default"`, else its name) |
+| `site` | the site's folder |
+| `theme` | the theme folder, or `""` for the site's first |
+| `at` | when it was asked (ms): each dashboard shows a request once, when `at` is newer than the last it showed |
+
+To show a site (a toast's click):
+1. `setShared("taw-fleet.show", {fleet, site, theme, at: Date.now()})`;
+2. if a dashboard tab is open (a pane in `panes()` with `mod: "taw-fleet"`): bring it forward
+   (`space.select` its space, `tab.select` its tab, `pane.focus` its pane) and
+   `run("taw-fleet.show")`. A shown dashboard selects the site and opens its details at once; one
+   coming into view does it when it draws;
+3. else `tab.new {mod: "taw-fleet", name: "TAW Fleet", space, props: {fleet, site, theme}}`.
+
+Or just step 3, always: a dashboard tab opened on a site (`props.site`) that finds another
+dashboard tab open hands the site to it (steps 1 and 2) and closes itself; one that finds none,
+given `props.space` (a Herdr space's name) and opened elsewhere, moves there. It closes only a tab
+that holds nothing but itself, never the last tab of a space. `props.stay: true` skips both.
 
 ## History
 

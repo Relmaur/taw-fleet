@@ -123,6 +123,7 @@ taw-fleet tag awesome-company retainer es client:awesome   # set a site's tags (
 taw-fleet moved awesome-company "Laravel on Forge"   # the site left WordPress: stop checking and updating it (--clear undoes; asks first)
 taw-fleet open <site>     # theme in your editor (see Shortcuts)
 taw-fleet handoff <site>  # agent prompt for the theme's update (see below)
+taw-fleet skills <site>   # the theme's Claude Code skills (--json); skills <site> <skill>: the first message that starts one
 taw-fleet work <site>     # site, editor, Vite and browser in one go; --stop undoes it
 taw-fleet prs             # open PRs with their CI, and what each theme has deployed
 taw-fleet merge <site>    # merge its PR (--pr N when there are several); deploys production
@@ -807,11 +808,13 @@ the selected site's details, notes and actions. ↑/↓ (or j/k) move, enter sho
 **Actions** are the terminal dashboard's, by the same keys, and the details list them all by group
 (one that can't run now is dimmed and says why). Each runs taw-fleet's own command:
 
-- What takes a while opens a **new Herdr tab** running it, in the theme's folder: work on it (**w**),
-  update (**u**, **U** for all), merge (**M**), pull content (**C**), publish (**p**) and its undo
-  (**x**), a restore point (**z**), the monthly report (**m**), the scaffold check (**y**, **Y**) and
-  apply (**S**), a new site (**n**), a terminal (**t**). The tab stays when the command ends, with its
-  output.
+- What takes a while runs in a **split below the dashboard**, in the theme's folder: work on it
+  (**w**), update (**u**, **U** for all), merge (**M**), pull content (**C**), publish (**p**) and its
+  undo (**x**), a restore point (**z**), the monthly report (**m**), the scaffold check (**y**, **Y**)
+  and apply (**S**), a new site (**n**), the next setup step (**I**). The split stays when the command
+  ends, with its output; the next action's split takes the place of one that has finished, and goes
+  beside one still running. With the dashboard placed as a block of a layout rather than a tab of its
+  own, these open in a new tab instead. **t** opens a terminal in a new tab.
 - What changes something **asks first in Herdr's confirm dialog**, then runs with `--yes`: update this
   site, apply the scaffold, merge (when the theme has one pull request), start/stop (**s**), restart
   (**R**), back to the site's branch (**D**). What has to show you something before you decide asks
@@ -824,12 +827,17 @@ the selected site's details, notes and actions. ↑/↓ (or j/k) move, enter sho
   (`taw-fleet comments <site> --prompt`).
 - **e** editor, **f** Finder, **b** (or **o**) the site, **B** wp-admin, **P** production, **g** the
   repository, **G** its pull requests, **F** the BugSmash comments.
-- **N** writes a note (enter adds it, esc leaves the box).
+- **N** writes a note (enter adds it, esc leaves the box). **T** (or **#**) edits the site's tags:
+  type them, or click one the fleet already uses; enter saves them.
+- **a** asks Claude: the theme's skills (and the fleet's), found by typing; enter or a click starts
+  Claude Code on one, with what taw-fleet knows about the site (`taw-fleet skills <site> <skill>`).
+- **I** does the next step of the site's SETUP checklist (`taw-fleet ready`): its action when it has
+  one, the GitHub repository or the deploy setup in a split, the launch report once the site is
+  live, else a notification saying how to do it by hand.
 
 Every tab is labelled `role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update,
 work or run). A fleet's tabs open in the Herdr space its settings name (`herdr_space` under
-`[fleet]`, by the space's name), else in the one shown. Still only in the terminal dashboard: tags
-(**T**), the skill picker (**a**) and the next setup step (**I**).
+`[fleet]`, by the space's name), else in the one shown.
 
 It reads only taw-fleet's `--json` (schema 1, see `docs/json-contract.md`), running taw-fleet with
 each fleet's own `args`, so one fleet's settings never reach another's commands. Every few minutes it
@@ -840,13 +848,15 @@ taw-fleet; a mod that meets a newer schema says so instead of guessing.
 
 **Watch alerts show as Herdr toasts**, beside the Mac's notifications: what `taw-fleet watch` tells
 (a failed deploy, a site down, new comments, an update ready…), each toast naming its fleet, red for
-bad news. Clicking one opens the dashboard on that site, in a new tab in the fleet's Herdr space. One
+bad news, with taw-fleet's mark. Clicking one shows that site in the dashboard tab already open, or
+opens one in the fleet's Herdr space. A Mac notification's click does the same while Herdr runs (else
+it opens the terminal dashboard in a window, as before). One
 copy of the mod tells them, however many are open, and nothing twice, even after Herdr restarts;
 news older than 15 minutes is left to the Mac's notification. More than four at once come as the
 newest three and one "N more". `taw-fleet watch test <site>` sends one, to see it arrive.
 
-Until the mod does everything the terminal dashboard does, and after, the terminal dashboard keeps
-working as it always has.
+Other mods can share the alerts and show a site in the dashboard: `docs/json-contract.md`, "Shared
+with Herdr's desk". The terminal dashboard keeps working as it always has.
 
 ## AI apps (MCP)
 
@@ -1100,7 +1110,9 @@ you, once, with a macOS notification, what changed since the last check:
 | **New comments** | new client comments in the site's BugSmash project |
 | **Update ready to merge** | an update's pull request (`taw/update-…`) passed its checks: `M` merges it |
 
-Clicking a notification opens the dashboard on that site, its details showing. That needs
+Clicking a notification opens the dashboard on that site, its details showing: in Herdr's TAW Fleet
+mod when Herdr is running and has it, else the terminal dashboard in a window. Notifications show
+taw-fleet's mark on the right. That needs
 `terminal-notifier`, which the Homebrew cask installs; macOS asks once whether it may show
 notifications (System Settings → Notifications → terminal-notifier, Banners). Without it, the
 same notification comes through Script Editor, and clicking it doesn't open the dashboard.

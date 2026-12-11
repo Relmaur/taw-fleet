@@ -23,6 +23,9 @@ type Notifier struct {
 	// Fleet names the fleet in every notification ("" = the default fleet:
 	// the title stays "taw-fleet").
 	Fleet string
+	// Image is a picture shown on the notification's right (taw-fleet's
+	// mark, IconFile); "" = none. terminal-notifier only.
+	Image string
 }
 
 // Clickable reports whether clicking a notification opens the dashboard
@@ -75,6 +78,9 @@ func (n Notifier) send(ctx context.Context, e Event, clickable bool) error {
 			"-group", n.group(e)}
 		if e.Loud() {
 			args = append(args, "-sound", "default")
+		}
+		if n.Image != "" {
+			args = append(args, "-contentImage", n.Image)
 		}
 		if n.Open != nil {
 			args = append(args, "-execute", shellLine(n.Open(e.Site)))

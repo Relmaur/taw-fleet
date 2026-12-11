@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -44,6 +45,9 @@ func (d Deps) agent() (watch.Agent, error) {
 
 func (d Deps) notifier() watch.Notifier {
 	n := watch.Notifier{Runner: d.Runner, LookPath: d.Paths.LookPath}
+	if img, err := watch.IconFile(filepath.Join(d.Paths.CacheDir, "notify")); err == nil {
+		n.Image = img
+	}
 	if !d.Paths.Fleet.Default {
 		n.Fleet = d.Paths.Fleet.Name
 	}

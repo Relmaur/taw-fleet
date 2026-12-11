@@ -23,6 +23,7 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/doctor"
 	"github.com/Relmaur/taw-fleet/internal/exec"
 	"github.com/Relmaur/taw-fleet/internal/github"
+	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/live"
 	"github.com/Relmaur/taw-fleet/internal/local"
 	"github.com/Relmaur/taw-fleet/internal/notes"
@@ -215,6 +216,25 @@ func (d Deps) openWindow(cmd *cobra.Command, g *globals, force bool) bool {
 	return false
 }
 
+// showInHerdr opens the site in Herdr's TAW Fleet mod (in the fleet's
+// herdr_space, else the shown space), when Herdr runs and has the mod.
+func (d Deps) showInHerdr(cmd *cobra.Command, g *globals) bool {
+	c := herdr.Client{Paths: d.Paths, Exec: d.Runner}
+	if !c.Running(cmd.Context()) {
+		return false
+	}
+	key := d.Paths.Fleet.Name
+	if d.Paths.Fleet.Default {
+		key = "default" // the mod's key for the default fleet
+	}
+	if err := c.ShowSite(cmd.Context(), key, g.site, d.Paths.Fleet.HerdrSpace); err != nil {
+		_, _ = fmt.Fprintf(d.Err, "Couldn't open it in Herdr (%v); opening a window.\n", err)
+		return false
+	}
+	_, _ = fmt.Fprintf(d.Out, "Opened %s in Herdr's TAW Fleet.\n", g.site)
+	return true
+}
+
 // AppEnv is set to "1" by TAW Fleet.app's Info.plist (LSEnvironment), which
 // macOS applies only when it opens the app: Finder, Spotlight, `open`. The
 // launchd agents run the same binary without it (docs/signing.md).
@@ -241,6 +261,10 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 			// A notification's click, or TAW Fleet.app opened from Finder or Spotlight
 			// (its Info.plist sets AppEnv): no terminal here.
 			if g.site != "" || d.Paths.Getenv(AppEnv) == "1" {
+				// A click with Herdr running opens the site in its TAW Fleet mod.
+				if g.site != "" && d.showInHerdr(cmd, g) {
+					return nil
+				}
 				if d.openWindow(cmd, g, true) {
 					return nil
 				}
@@ -367,7 +391,7 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 	root.SetOut(d.Out)
 	root.SetErr(d.Err)
 	root.AddCommand(newVersionCmd(info), newListCmd(d, g), newTagCmd(d, g), newMovedCmd(d, g), newNotesCmd(d, g), newShowCmd(d, g), newDoctorCmd(d, g),
-		newOpenCmd(d, g), newHandoffCmd(d, g), newConfigCmd(d),
+		newOpenCmd(d, g), newHandoffCmd(d, g), newSkillsCmd(d, g), newConfigCmd(d),
 		newSiteOpCmd(d, g, local.Start), newSiteOpCmd(d, g, local.Stop), newSiteOpCmd(d, g, local.Restart), newUnstickCmd(d, g), newWPRemoteCmd(d, g),
 		newWPCmd(d, g), newSyncCmd(d, g), newUpdateCmd(d, g), newInspectCmd(d, g),
 		newSelfUpdateCmd(info, d), newCreateCmd(d), newLiveCmd(d, g), newWorkCmd(d, g), newPRsCmd(d, g), newMergeCmd(d, g), newPullCmd(d, g), newRefreshCmd(d, g), newCommentsCmd(d, g), newBranchCmd(d, g), newMCPCmd(info, d), newWatchCmd(d, g), newRestoreCmd(d, g), newReportCmd(d, g), newChatCmd(d, g), newInitCmd(info, d), newReadyCmd(d, g), newRepoCmd(d, g), newDeployCmd(d, g), newLaunchReportCmd(d, g), newPublishCmd(d, g), newFleetsCmd(d), newHerdrCmd(info, d))

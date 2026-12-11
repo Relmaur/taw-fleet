@@ -15,7 +15,7 @@ import (
 // herdr install` copies it into Herdr's mods folder. It reads only
 // taw-fleet's --json (schema 1).
 //
-//go:embed mod/main.js mod/mod.json
+//go:embed mod/main.js mod/mod.json mod/icon.svg
 var modFiles embed.FS
 
 // ModName is the mod's folder name in Herdr, and the prefix of its commands
@@ -65,7 +65,7 @@ func Install(p paths.Paths, exe, version string) (Installed, error) {
 		out.Files = append(out.Files, name)
 		return nil
 	}
-	for _, name := range []string{"mod.json", "main.js"} {
+	for _, name := range []string{"mod.json", "main.js", "icon.svg"} {
 		data, err := modFiles.ReadFile("mod/" + name)
 		if err != nil {
 			return out, err

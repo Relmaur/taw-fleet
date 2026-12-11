@@ -21,7 +21,7 @@
 // starting later, or Herdr after a restart, doesn't tell it again.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces, openOverlay, readTextFile, appHome, home, settings, window, shared, setShared, watchFolder } from "herdr";
+import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces, openOverlay, readTextFile, appHome, home, settings, window, shared, setShared, watchFolder, focused, panes } from "herdr";
 
 const SCHEMA = 1;                 // the taw-fleet --json contract this mod reads
 const REFRESH_MS = 5 * 60 * 1000; // a scan reads every theme's git: gently
@@ -45,6 +45,15 @@ const LEVEL = {
   "production.unverified": "warning",
   "production.up": "success", "pr.ready": "success", "report.ready": "success",
 };
+
+// SHOW is the shared record that asks an open dashboard to show a site:
+// {fleet, site, theme, at} (fleet: the fleet's key, "default" for the default
+// fleet; at: ms). A copy shows it when `at` is newer than what it last showed:
+// on its next render, or at once on the taw-fleet.show command.
+const SHOW = "taw-fleet.show";
+// ICON is on every toast this mod posts (Herdr draws it in place of the dot).
+const ICON = "mods/taw-fleet/icon.svg";
+const toast = (n) => notify({ icon: ICON, ...n });
 
 // ---- reading taw-fleet --------------------------------------------------
 
@@ -148,6 +157,10 @@ const ACTIONS = [
   { group: "Site · Local", key: "b", title: "Open the site", tip: "The Local site in your browser", run: (v, r, cx) => v.openWith(r, "--browser", cx) },
   { group: "Site · Local", key: "B", title: "Open wp-admin", tip: "The Local site's wp-admin in your browser", run: (v, r, cx) => v.openWith(r, "--admin", cx) },
   { group: "Site · Local", key: "N", title: "Add a note", tip: "A note on the site for whoever looks at it next", run: (v, r, cx) => v.noteFocus(r, cx) },
+  { group: "Site · Local", key: "T", title: "Tags", tip: "The site's tags (retainer, es, client:acme…): type them, or pick the fleet's; enter saves them in the settings",
+    run: (v, r, cx) => v.tagsFocus(r, cx) },
+  { group: "Site · Local", key: "I", title: "Set up the next thing", tip: "The next step of the site's SETUP checklist: a repository, the deploy, the update… or how to do it by hand; once live, its launch report", off: noTheme,
+    run: (v, r, cx) => v.setupNext(r, cx) },
   { group: "Site · Local", key: "z", title: "Put back a restore point", tip: "Asks which point in its tab, then asks again before putting it back",
     run: (v, r, cx) => v.cliTab(r, "run", `restore ${r.site.slug}`, ["restore", r.site.slug], cx) },
   { group: "Site · Local", key: "n", fleet: true, title: "New site", tip: "Create a Local site with a TAW theme: the questions in its tab. Its password shows once, there",
@@ -168,6 +181,8 @@ const ACTIONS = [
     off: (r) => noTheme(r) || noBugSmash(r) || (r.fleet.feedback[r.site.slug]?.open ? "" : "no open comments"),
     run: (v, r, cx) => v.claudeWith(r, "comments", ["comments", r.site.slug, "--prompt", ...themeArgs(r)], cx) },
   { group: "Theme · Code", key: "c", title: "Claude here", tip: "Claude Code in this theme's folder", run: (v, r, cx) => v.claude(r.fleet, r.theme?.real_path ?? r.site.path, r.site.slug, "chat", "", cx) },
+  { group: "Theme · Code", key: "a", title: "Ask Claude… (a skill)", tip: "Pick one of the theme's skills (or the fleet's): Claude Code starts on it, with what taw-fleet knows about the site", off: noTheme,
+    run: (v, r, cx) => v.skillsOpen(r, cx) },
   { group: "Theme · Code", key: "e", title: "Open in editor", tip: "The theme folder in your editor", run: (v, r, cx) => v.openWith(r, "--editor", cx) },
   { group: "Theme · Code", key: "f", title: "Show in Finder", tip: "The theme folder in Finder", run: (v, r, cx) => v.openWith(r, "--finder", cx) },
   { group: "Theme · Code", key: "t", title: "Open a terminal", tip: "A Herdr tab in the theme folder",
@@ -218,6 +233,7 @@ const ACTIONS = [
 ];
 const BY_KEY = new Map(ACTIONS.filter((a) => a.key).map((a) => [a.key, a]));
 BY_KEY.set("o", BY_KEY.get("b"));
+BY_KEY.set("#", BY_KEY.get("T")); // as in the terminal dashboard (Option+3 on a Spanish keyboard)
 const GROUPS = [...new Set(ACTIONS.map((a) => a.group))];
 const titleOf = (a, r) => (typeof a.title === "function" ? a.title(r) : a.title);
 
@@ -237,22 +253,51 @@ export default class TawFleet extends View {
     this.prs = {};         // fleet key → its pull requests, kept between quiet loads
     this.width = 0;
     this.copy = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${++copies}`; // this copy: confirm tokens, the alerts' leader
-    // A toast's click opens a dashboard on its site: props {fleet, site, theme}.
-    this.goto = given?.site ? { fleet: String(given.fleet ?? ""), site: String(given.site), theme: String(given.theme ?? "") } : null;
+    // A tab opened on a site (a toast's click, a Mac notification's): props
+    // {fleet, site, theme, space?} (space: the fleet's herdr_space, by name).
+    this.goto = given?.site ? { fleet: String(given.fleet ?? ""), site: String(given.site), theme: String(given.theme ?? ""), space: String(given.space ?? ""), stay: Boolean(given.stay) } : null;
     this.watching = new Map(); // folder → its FolderWatch, while leading
+    this.splits = [];      // terminals of the splits this copy opened below it
     this.asked = 0;
     this.pending = null;   // {token, fn}: what the confirm dialog runs
+    this.typing = null;    // the input that has the keyboard: "note", "tags", "skills"
+    this.tagging = null;   // the row whose tags are being typed
+    this.skillsFor = null; // the row whose skills show
+    this.skillLists = {};  // row key → {loading, list, error}
     this.handle = cx.focus_handle();
     this.scroll = ScrollHandle.new();
     if (checking()) return;
-    this.note = InputState.new({ placeholder: "A note for whoever looks next… (enter adds it)" });
-    this.note.on("submit", (_e, cx) => this.addNote(cx));
-    this.note.on("focus", (_e, cx) => { this.typing = true; cx.notify(); });
-    this.note.on("blur", (_e, cx) => { this.typing = false; cx.notify(); });
+    this.shownAt = /** @type {any} */ (shared(SHOW))?.at ?? 0; // an older request isn't this copy's
+    const input = (name, placeholder, submit) => {
+      const s = InputState.new({ placeholder });
+      s.on("submit", (_e, cx) => submit(cx));
+      s.on("change", (_e, cx) => cx.notify());
+      s.on("focus", (_e, cx) => { this.typing = name; cx.notify(); });
+      s.on("blur", (_e, cx) => { if (this.typing === name) this.typing = null; cx.notify(); });
+      return s;
+    };
+    this.note = input("note", "A note for whoever looks next… (enter adds it)", (cx) => this.addNote(cx));
+    this.tags = input("tags", "Tags, by spaces: retainer es client:acme… (enter saves, esc leaves)", (cx) => this.saveTags(cx));
+    this.skillFilter = input("skills", "Type to find a skill: what you want done, or its name (enter starts the first)", (cx) => {
+      const r = this.rows().find((x) => x.key === this.skillsFor);
+      const first = r && this.skillsMatching(r)[0];
+      if (first) this.runSkill(r, first, cx);
+    });
     cx.spawn(async (cx) => {
       this.exe = await installed();
       this.load(cx, false);
     });
+    if (this.goto && !this.goto.stay) {
+      // Opened on a site: give it to a dashboard already open, or move to
+      // the fleet's space. Herdr focuses the new tab right after making it.
+      cx.spawn(async (cx) => {
+        for (let i = 0; i < 10; i++) {
+          await cx.sleep(100);
+          const me = this.ownTab();
+          if (me) { this.handOver(me); return; }
+        }
+      });
+    }
     cx.timer.every(REFRESH_MS, (cx) => {
       if (window()?.visible === false) { this.stale = true; return; }
       this.load(cx, false);
@@ -263,6 +308,7 @@ export default class TawFleet extends View {
         const c = await nextCommand();
         if (c === "focus") this.handle.focus();
         else if (c === "refresh") this.load(cx, true);
+        else if (c === "show") { if (this.showShared()) this.handle.focus(); }
         else if (this.pending && c === this.pending.token) { const { fn } = this.pending; this.pending = null; fn(cx); }
         cx.notify();
       }
@@ -271,6 +317,8 @@ export default class TawFleet extends View {
 
   async close() {
     this.note?.release();
+    this.tags?.release();
+    this.skillFilter?.release();
     this.stopWatching();
     const s = /** @type {any} */ (shared(ALERTS));
     if (s?.lead === this.copy) setShared(ALERTS, { ...s, lead: null, beat: 0 }); // another copy takes over
@@ -354,6 +402,60 @@ export default class TawFleet extends View {
     this.scroll.scroll_to_item(this.itemIndex(r.key));
   }
 
+  // showShared shows the site the SHOW record asks for, once per request.
+  showShared() {
+    const s = /** @type {any} */ (shared(SHOW));
+    if (!s?.site || !(s.at > this.shownAt) || !this.fleets.length) return false;
+    this.shownAt = s.at;
+    this.goto = { fleet: String(s.fleet ?? ""), site: String(s.site), theme: String(s.theme ?? ""), space: "", stay: true };
+    this.goTo(this.rows());
+    return true;
+  }
+
+  // ownPane is this copy's pane when it has the keyboard (a tab or split of
+  // its own; a layout block isn't a pane), else null.
+  ownPane() {
+    const f = focused();
+    const p = f?.pane ? panes().find((x) => x.pane === f.pane) : null;
+    return p?.mod === "taw-fleet" ? p : null;
+  }
+
+  // ownTab is this copy's pane when it's alone in its tab: a tab that only
+  // shows the dashboard, safe to close.
+  ownTab() {
+    const p = this.ownPane();
+    return p && panes().filter((x) => x.tab === p.tab).length === 1 ? p : null;
+  }
+
+  // handOver: a tab opened on a site gives it to a dashboard tab already open
+  // (the SHOW record, then that tab comes forward) and closes, or moves to
+  // the fleet's Herdr space. It never closes the last tab of a space.
+  handOver(me) {
+    const g = this.goto;
+    const all = spaces();
+    const spaceOf = (tab) => all.find((s) => (s.tabs ?? []).some((t) => t.id === tab));
+    const mine = spaceOf(me.tab);
+    if ((mine?.tabs?.length ?? 0) < 2) return;
+    const want = g.space ? all.find((s) => s.name === g.space) : null;
+    const others = panes().filter((p) => p.mod === "taw-fleet" && p.tab !== me.tab);
+    if (others.length) {
+      const target = others.find((p) => want && spaceOf(p.tab)?.id === want.id) ?? others[0];
+      this.shownAt = Date.now();
+      setShared(SHOW, { fleet: g.fleet, site: g.site, theme: g.theme, at: this.shownAt });
+      const there = spaceOf(target.tab);
+      if (there && there.id !== mine?.id) run("space.select", { id: there.id });
+      run("tab.select", { id: target.tab });
+      run("pane.focus", { pane: target.pane });
+      run("taw-fleet.show");
+      run("tab.close", { id: me.tab });
+      return;
+    }
+    if (want && mine && want.id !== mine.id) {
+      run("tab.new", { mod: "taw-fleet", name: "TAW Fleet", space: want.id, props: { fleet: g.fleet, site: g.site, theme: g.theme, stay: true } });
+      run("tab.close", { id: me.tab });
+    }
+  }
+
   // ---- watch alerts, as toasts ----
 
   // alerts runs on every copy's tick; only the leader (the first copy to find
@@ -401,11 +503,11 @@ export default class TawFleet extends View {
     const label = [f.mark, f.name].filter(Boolean).join(" "); // every alert names its fleet
     if (shown.length < fresh.length) {
       const more = fresh.length - shown.length;
-      notify({ title: `${label} · ${more} more alerts`, body: `${["taw-fleet", ...f.args, "watch", "status"].join(" ")} lists them all.`, level: "info", action: this.dashboardAction(f, "") });
+      toast({ title: `${label} · ${more} more alerts`, body: `${["taw-fleet", ...f.args, "watch", "status"].join(" ")} lists them all.`, level: "info", action: this.dashboardAction(f, "") });
     }
     for (const e of shown) {
       const who = e.site ? ` · ${e.name || e.site}` : "";
-      notify({ title: `${label} · ${e.title}${who}`, body: e.body ?? "", level: LEVEL[e.kind] ?? "info", action: this.dashboardAction(f, e.site ?? "", e.theme ?? "") });
+      toast({ title: `${label} · ${e.title}${who}`, body: e.body ?? "", level: LEVEL[e.kind] ?? "info", action: this.dashboardAction(f, e.site ?? "", e.theme ?? "") });
     }
   }
 
@@ -490,6 +592,13 @@ export default class TawFleet extends View {
     const space = this.spaceFor(fleet);
     if (space) args.space = space;
     run("tab.new", args);
+    this.labelNew(before, { fleet, site, kind, argv, folder: args.folder }, null, cx);
+  }
+
+  // labelNew finds the terminal Herdr just made (not in before; by its argv,
+  // then its folder, when several are new) and labels it role=fleet-<kind>
+  // site=<site> fleet=<fleet>; found gets its address.
+  labelNew(before, { fleet, site, kind, argv, folder }, found, cx) {
     const labels = [`role=fleet-${kind}`, ...(site ? [`site=${site}`] : []), `fleet=${fleet.name}`];
     cx.spawn(async (cx) => {
       for (let i = 0; i < 15; i++) {
@@ -497,8 +606,9 @@ export default class TawFleet extends View {
         const fresh = terminals().filter((t) => !before.has(t.address) && t.state === "live");
         let mine = fresh;
         if (mine.length > 1 && argv) mine = fresh.filter((t) => JSON.stringify(t.argv) === JSON.stringify(argv));
-        if (mine.length > 1) mine = fresh.filter((t) => t.cwd === args.folder);
+        if (mine.length > 1) mine = fresh.filter((t) => t.cwd === folder);
         if (mine.length === 1) {
+          found?.(mine[0].address);
           await hc(["label", mine[0].address, ...labels]).catch(() => {});
           return;
         }
@@ -506,11 +616,33 @@ export default class TawFleet extends View {
     });
   }
 
-  // cliTab runs taw-fleet on the row's fleet in a new tab, in the theme's
-  // folder (the fleet's for the whole fleet). The tab stays when it ends.
+  // openSplit runs argv in a terminal below the dashboard's own pane, in
+  // folder. A split from an earlier action that has finished (back at its
+  // shell) makes room for it; one still running gets it beside it instead,
+  // so the dashboard keeps its height.
+  /** @param {{fleet: any, site: string, kind: string, name: string, folder: string, argv: string[]}} split */
+  openSplit({ fleet, site, kind, name, folder, argv }, me, cx) {
+    if (!KINDS.includes(kind)) throw new Error(`no such tab kind: ${kind}`);
+    const ours = panes().filter((p) => p.tab === me.tab && this.splits.includes(p.terminal));
+    for (const p of ours.filter((x) => x.program?.shell)) run("pane.close", { pane: p.pane });
+    const busy = ours.filter((x) => !x.program?.shell);
+    this.splits = busy.map((p) => p.terminal);
+    const before = new Set(terminals().map((t) => t.address));
+    const at = busy.at(-1);
+    run("pane.focus", { pane: at ? at.pane : me.pane });
+    run("terminal.open", { argv, folder: folder || home(), place: at ? "right" : "down", name });
+    this.labelNew(before, { fleet, site, kind, argv, folder: folder || home() }, (t) => this.splits.push(t), cx);
+  }
+
+  // cliTab runs taw-fleet on the row's fleet in the theme's folder (the
+  // fleet's for the whole fleet): in a split below the dashboard when it's a
+  // pane of its own, else in a new tab. Either stays when the command ends.
   cliTab(r, kind, name, args, cx) {
     const folder = r.theme?.real_path ?? r.site?.path ?? r.fleet.info.folder ?? home();
-    this.openTab({ fleet: r.fleet, site: r.site?.slug ?? "", kind, name, folder, argv: [this.exe, ...r.fleet.args, ...args] }, cx);
+    const job = { fleet: r.fleet, site: r.site?.slug ?? "", kind, name, folder, argv: [this.exe, ...r.fleet.args, ...args] };
+    const me = this.ownPane();
+    if (me) this.openSplit(job, me, cx);
+    else this.openTab(job, cx);
   }
 
   // claude opens Claude Code in a new tab in folder, with task as its first
@@ -534,7 +666,7 @@ export default class TawFleet extends View {
         if (!prompt) throw new Error("taw-fleet printed no prompt");
         this.claude(r.fleet, r.theme?.real_path ?? r.site.path, r.site.slug, "handoff", prompt, cx);
       } catch (e) {
-        notify({ title: `Couldn't start Claude (${what}) on ${r.site.slug}`, body: errText(e), level: "error" });
+        toast({ title: `Couldn't start Claude (${what}) on ${r.site.slug}`, body: errText(e), level: "error" });
       } finally {
         delete this.busy[k];
         cx.notify();
@@ -551,8 +683,8 @@ export default class TawFleet extends View {
     cx.spawn(async (cx) => {
       const res = await exec(this.exe, [...r.fleet.args, ...args], { cwd: home(), timeout: 300000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
       delete this.busy[k];
-      if (res.code === 0) notify({ title: done, level: "success" });
-      else notify({ title: `${r.site.slug}: ${args[0]} didn't finish`, body: lastLine(res), level: "error" });
+      if (res.code === 0) toast({ title: done, level: "success" });
+      else toast({ title: `${r.site.slug}: ${args[0]} didn't finish`, body: lastLine(res), level: "error" });
       this.load(cx, false);
     });
   }
@@ -571,7 +703,7 @@ export default class TawFleet extends View {
     const args = [...row.fleet.args, "open", row.site.slug, flag, ...themeArgs(row)];
     cx.spawn(async () => {
       const r = await exec(this.exe, args, { cwd: home(), timeout: 30000 }).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
-      if (r.code !== 0) notify({ title: `Couldn't open ${row.site.slug}`, body: lastLine(r), level: "error" });
+      if (r.code !== 0) toast({ title: `Couldn't open ${row.site.slug}`, body: lastLine(r), level: "error" });
     });
   }
 
@@ -589,6 +721,110 @@ export default class TawFleet extends View {
     cx.spawn(async (cx) => { await cx.sleep(50); this.note.focus(); cx.notify(); });
   }
 
+  // tagsFocus shows the row's details with its tags in a box to edit.
+  tagsFocus(r, cx) {
+    this.sel = r.key;
+    this.open.add(r.key);
+    this.tagging = r.key;
+    this.tags.set_value((r.site.tags ?? []).join(" "));
+    cx.notify();
+    cx.spawn(async (cx) => { await cx.sleep(50); this.tags.focus(); cx.notify(); });
+  }
+
+  // fleetTags are every tag the fleet's sites have, for picking.
+  fleetTags(f) {
+    return [...new Set(f.sites.flatMap((s) => s.tags ?? []))].sort();
+  }
+
+  // saveTags sets the tags typed (all of them: replacing the old ones;
+  // none: clearing them) through `taw-fleet tag`.
+  saveTags(cx) {
+    const r = this.rows().find((x) => x.key === this.tagging);
+    if (!r) return;
+    const words = this.tags.value().split(/[\s,]+/).filter(Boolean);
+    this.tagging = null;
+    this.tags.blur();
+    this.handle.focus();
+    const args = words.length ? ["tag", r.site.slug, ...words, "--yes"] : ["tag", r.site.slug, "--clear", "--yes"];
+    this.background(r, "saving its tags…", args, `${r.site.slug}: ${words.length ? words.join(" ") : "no tags"}`, cx);
+  }
+
+  // skillsOpen lists the theme's skills (and the fleet's) in its details,
+  // with a box to find one.
+  skillsOpen(r, cx) {
+    this.sel = r.key;
+    this.open.add(r.key);
+    this.skillsFor = r.key;
+    this.skillFilter.set_value("");
+    const had = this.skillLists[r.key];
+    if (!had || had.error) {
+      this.skillLists[r.key] = { loading: true, list: [] };
+      cx.spawn(async (cx) => {
+        try {
+          const out = await tf(this.exe, [...r.fleet.args, "skills", r.site.slug, ...themeArgs(r), "--json", "--offline"]);
+          this.skillLists[r.key] = { list: out.skills ?? [] };
+        } catch (e) {
+          this.skillLists[r.key] = { list: [], error: errText(e) };
+        }
+        cx.notify();
+      });
+    }
+    cx.notify();
+    cx.spawn(async (cx) => { await cx.sleep(50); this.skillFilter.focus(); cx.notify(); });
+  }
+
+  skillsMatching(r) {
+    const q = (this.skillFilter?.value() ?? "").trim().toLowerCase();
+    const list = this.skillLists[r.key]?.list ?? [];
+    return q ? list.filter((s) => `${s.name} ${s.description ?? ""}`.toLowerCase().includes(q)) : list;
+  }
+
+  // runSkill starts Claude Code on a skill: a theme's in the theme folder,
+  // with taw-fleet's first message for it; a fleet skill in the fleet folder.
+  runSkill(r, sk, cx) {
+    this.skillsFor = null;
+    this.skillFilter.blur();
+    this.handle.focus();
+    if (sk.owner === "taw-fleet") {
+      const prompt = `Use the ${sk.name} skill.`;
+      this.claude(r.fleet, r.fleet.info.folder, "", "chat", prompt, cx);
+      return;
+    }
+    this.claudeWith(r, sk.name, ["skills", r.site.slug, sk.name, ...themeArgs(r)], cx);
+  }
+
+  // setupNext is I: the next step of the site's SETUP checklist (taw-fleet
+  // ready), as the terminal dashboard does it: its action when it has a key,
+  // the repository or the deploy setup in a split, the launch report once
+  // the site is live, else how to do it by hand.
+  setupNext(r, cx) {
+    const k = `${r.fleet.key}/${r.site.slug}`;
+    this.busy[k] = "reading its setup…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let steps = null;
+      try {
+        const out = await tf(this.exe, [...r.fleet.args, "ready", r.site.slug, "--json", "--offline"]);
+        steps = (out.themes ?? []).find((x) => x.theme === r.theme.dir)?.steps ?? null;
+      } catch (e) {
+        toast({ title: `Couldn't read ${r.site.slug}'s setup`, body: errText(e), level: "error" });
+        return;
+      } finally {
+        delete this.busy[k];
+        cx.notify();
+      }
+      const next = steps?.find((s) => !s.done && !s.later);
+      const live = Boolean(r.fleet.live[r.site.slug]);
+      if (!steps) toast({ title: `${r.site.slug}: nothing to set up`, body: "Not a client site's theme, or the site left WordPress.", level: "info" });
+      else if (next?.key === "I" && next.name === "Deploy") this.cliTab(r, "run", `deploy ${r.site.slug}`, ["deploy", "setup", r.site.slug, ...themeArgs(r)], cx);
+      else if (next?.key === "I") this.cliTab(r, "run", `repo ${r.site.slug}`, ["repo", r.site.slug, ...themeArgs(r)], cx);
+      else if (next?.key && BY_KEY.has(next.key)) this.act(BY_KEY.get(next.key), r, cx);
+      else if (live) this.cliTab(r, "run", `launch ${r.site.slug}`, ["launch-report", r.site.slug, ...themeArgs(r), "--open"], cx);
+      else if (!next) toast({ title: `${r.site.slug} is all set up`, body: "What's left waits on production.", level: "success" });
+      else toast({ title: `${r.site.slug}: ${next.name}`, body: next.fix ?? next.state ?? "", level: "info", timeout: 12000 });
+    });
+  }
+
   addNote(cx) {
     const r = this.row();
     const note = this.note.value().trim();
@@ -599,7 +835,7 @@ export default class TawFleet extends View {
       if (res.code === 0) {
         this.note.set_value("");
         delete this.notes[k];
-      } else notify({ title: `Couldn't add the note to ${r.site.slug}`, body: lastLine(res), level: "error" });
+      } else toast({ title: `Couldn't add the note to ${r.site.slug}`, body: lastLine(res), level: "error" });
       cx.notify();
     });
   }
@@ -608,7 +844,7 @@ export default class TawFleet extends View {
   act(a, row, cx) {
     if (!row || !this.exe) return false;
     const off = a.off?.(row) ?? "";
-    if (off) { notify({ title: `${titleOf(a, row)}: not now`, body: off, level: "info", timeout: 4000 }); return true; }
+    if (off) { toast({ title: `${titleOf(a, row)}: not now`, body: off, level: "info", timeout: 4000 }); return true; }
     a.run(this, row, cx);
     return true;
   }
@@ -639,7 +875,14 @@ export default class TawFleet extends View {
 
   key(e, cx) {
     if (this.typing) {
-      if (e.key === "escape") { this.note.blur(); this.handle.focus(); cx.stop_propagation(); }
+      if (e.key === "escape") {
+        if (this.typing === "tags") this.tagging = null;
+        if (this.typing === "skills") this.skillsFor = null;
+        for (const s of [this.note, this.tags, this.skillFilter]) s.blur();
+        this.handle.focus();
+        cx.stop_propagation();
+        cx.notify();
+      }
       return;
     }
     const m = e.modifiers ?? {};
@@ -664,6 +907,7 @@ export default class TawFleet extends View {
   render(cx) {
     const t = theme();
     if (this.stale && window()?.visible) { this.stale = false; this.load(cx, false); }
+    if (!checking()) this.showShared(); // a site another copy or the desk asked to show
     const zoom = Number(settings()?.zoom) || 1;
     const w = this.width / zoom;
     const mode = !w || w < TABLE ? "cards" : w < WIDE ? "table" : "wide";
@@ -826,10 +1070,23 @@ export default class TawFleet extends View {
       .when(!inline, (el) => el.child(div().text_size(14).font_semibold().truncate().child(s.name || s.slug)))
       .child(quick)
       .when(Boolean(busy), (el) => el.child(div().text_size(12).text_color(t.working).child(`◌ ${busy}`)))
+      .when(this.skillsFor === r.key && Boolean(this.skillFilter), (el) => el.child(this.skillsPanel(r, t)))
       .child(section("⌂ LOCAL"))
       .child(line("site", `${s.url ?? ""}  ${s.status ?? ""}`, s.status === "running" ? t.done : t.muted))
       .child(line("folder", tilde(s.path)))
       .child(line("PHP", s.php_version))
+      .child(h_flex().id(id("tags")).gap(8).text_size(12).cursor_pointer().on_click((_e, cx) => this.tagsFocus(r, cx)).tooltip("Edit the tags (T)")
+        .child(div().w(70).flex_none().text_color(t.dim).child("tags"))
+        .child(div().flex_1().min_w(0).truncate().text_color(s.tags?.length ? t.foreground : t.dim).child(s.tags?.length ? s.tags.map((x) => `#${x}`).join(" ") : "none (T adds some)")))
+      .when(this.tagging === r.key && Boolean(this.tags), (el) => el
+        .child(Input.new(this.tags).h(30).px(8).rounded(7).border_1().border_color(this.typing === "tags" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground))
+        .child(h_flex().gap(5).flex_wrap().children(this.fleetTags(f).filter((x) => !this.tags.value().split(/[\s,]+/).includes(x)).map((x) =>
+          this.button(id(`tag-${x}`), `+ ${x}`, t, `Add ${x}`, (_e, cx) => {
+            const v = this.tags.value().trim();
+            this.tags.set_value(v ? `${v} ${x}` : x);
+            this.tags.focus();
+            cx.notify();
+          })))))
       .when(Boolean(th), (el) => el
         .child(section("◧ THEME"))
         .child(line("theme", `${th.dir}  ${th.kind ?? ""}`))
@@ -854,12 +1111,34 @@ export default class TawFleet extends View {
         .when(Boolean(x.fix), (el) => el.child(div().pl(14).text_color(t.dim).child(`→ ${x.fix}`))))))
       .child(section("✎ NOTES"))
       .when(r.key === this.sel && Boolean(this.note), (el) => el.child(Input.new(this.note).h(30).px(8).rounded(7).border_1()
-        .border_color(this.typing ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground)))
+        .border_color(this.typing === "note" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground)))
       .children(notes.error ? [div().text_size(12).text_color(t.blocked).child(notes.error)]
         : notes.list.length ? notes.list.slice(0, 5).map((n, i) => v_flex().id(id(`note-${i}`)).text_size(12)
             .child(div().text_color(t.dim).child(`${ago(n.at)} · ${n.by}`)).child(div().child(n.text)))
         : [div().text_size(12).text_color(t.dim).child(notes.loading ? "…" : "No notes.")])
       .child(section("▸ ACTIONS"))
       .children(this.actionsOf(r, t));
+  }
+
+  // skillsPanel is a: the theme's skills, then the fleet's, found by typing.
+  skillsPanel(r, t) {
+    const id = (x) => `tf-sk-${x}-${r.key}`;
+    const got = this.skillLists[r.key] ?? { loading: true, list: [] };
+    const list = this.skillsMatching(r);
+    return v_flex().gap(6).p(8).rounded(8).border_1().border_color(t.accent)
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().text_size(11).font_semibold().text_color(t.dim).child("✦ ASK CLAUDE: PICK A SKILL"))
+        .child(div().id(id("close")).flex_none().px(5).rounded(4).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover)).tooltip("Close (esc)")
+          .on_click((_e, cx) => { this.skillsFor = null; this.skillFilter.blur(); this.handle.focus(); cx.notify(); }).child("×")))
+      .child(Input.new(this.skillFilter).h(30).px(8).rounded(7).border_1().border_color(this.typing === "skills" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground))
+      .children(got.error ? [div().text_size(12).text_color(t.blocked).child(got.error)]
+        : got.loading ? [div().text_size(12).text_color(t.dim).child("Reading its skills…")]
+        : !list.length ? [div().text_size(12).text_color(t.dim).child(got.list.length ? "No skill matches." : "No skills in .claude/skills/ yet: S syncs a classic theme's scaffold.")]
+        : list.slice(0, 40).map((sk, i) => h_flex().id(id(`s-${i}`)).gap(8).px(6).py(3).rounded(5).cursor_pointer().text_size(12)
+          .when(i === 0, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover)).tooltip(sk.description || sk.name)
+          .on_click((_e, cx) => this.runSkill(r, sk, cx))
+          .child(div().flex_none().font_medium().child(sk.name))
+          .child(div().flex_none().text_color(t.dim).child(sk.owner === "taw-fleet" ? "fleet" : sk.owner === "site" ? "this site's" : ""))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(sk.description ?? ""))));
   }
 }

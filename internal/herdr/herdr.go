@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,13 +58,59 @@ func (c Client) tool(name string) (string, bool) {
 	if p, err := c.Paths.LookPath(name); err == nil {
 		return p, true
 	}
-	p := filepath.Join(c.Paths.Home, ".local", "bin", name)
-	if c.Paths.LookPath != nil {
-		if _, err := c.Paths.LookPath(p); err == nil {
-			return p, true
+	// A notification's click runs with a short PATH: look where installers
+	// put it too.
+	for _, p := range []string{filepath.Join(c.Paths.Home, ".local", "bin", name), "/opt/homebrew/bin/" + name, "/usr/local/bin/" + name} {
+		if c.Paths.LookPath != nil {
+			if _, err := c.Paths.LookPath(p); err == nil {
+				return p, true
+			}
 		}
 	}
 	return "", false
+}
+
+// Running reports whether Herdr answers from outside it (a notification's
+// click): herdr-app is there and its status succeeds.
+func (c Client) Running(ctx context.Context) bool {
+	app, ok := c.tool("herdr-app")
+	if !ok {
+		return false
+	}
+	res, err := c.run(ctx, app, "status")
+	return err == nil && res.Code == 0
+}
+
+// ShowSite opens the TAW Fleet mod in a new Herdr tab on a site (props
+// fleet, site, and space: the fleet's herdr_space, by name), then brings
+// Herdr to the front. The mod does the rest: it hands the site to a
+// dashboard tab already open, or moves to the fleet's space. ErrNotHere: the
+// mod isn't installed, or Herdr didn't answer.
+func (c Client) ShowSite(ctx context.Context, fleet, site, space string) error {
+	if _, err := os.Stat(filepath.Join(ModDir(c.Paths), "install.json")); err != nil {
+		return fmt.Errorf("%w: the TAW Fleet mod isn't installed", ErrNotHere)
+	}
+	app, ok := c.tool("herdr-app")
+	if !ok {
+		return ErrNotHere
+	}
+	props := map[string]any{"fleet": fleet, "site": site}
+	if space != "" {
+		props["space"] = space
+	}
+	body, err := json.Marshal(map[string]any{"mod": ModName, "name": "TAW Fleet", "props": props})
+	if err != nil {
+		return err
+	}
+	res, err := c.run(ctx, app, "do", "tab.new", string(body))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNotHere, err)
+	}
+	if res.Code != 0 {
+		return fmt.Errorf("%w: herdr-app do tab.new: %s", ErrNotHere, strings.TrimSpace(string(res.Stderr)+string(res.Stdout)))
+	}
+	_, _ = c.run(ctx, "/usr/bin/open", "-a", "Herdr")
+	return nil
 }
 
 // Available reports whether Herdr answers here: inside one, and herdr-app
