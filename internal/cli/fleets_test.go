@@ -32,7 +32,7 @@ func twoFleets(t *testing.T) (def, other paths.Paths) {
 	// The other fleet's settings are kept in its own folder; fleets/other.toml
 	// links to them.
 	kept := filepath.Join(p.Home, "Work", "Other", "Fleet", "fleet.toml")
-	write(t, kept, "[fleet]\nname = \"other\"\nmark = \"🟢\"\ndir = \"~/Work/Other/Fleet\"\ninclude = [\"bravo\"]\n\n"+
+	write(t, kept, "[fleet]\nname = \"other\"\nmark = \"🟢\"\nherdr_space = \"🟢 Other\"\ndir = \"~/Work/Other/Fleet\"\ninclude = [\"bravo\"]\n\n"+
 		"[sites.bravo]\nproduction_url = \"https://bravo.example\"\n")
 	if err := os.MkdirAll(p.FleetsDir(), 0o755); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestFleetsCommand(t *testing.T) {
 	if p.Name != "default" || !p.Default || p.Current || !slices.Equal(p.Args, []string{"--fleet", "default"}) || p.Folder != "" || p.Mark != "" {
 		t.Errorf("default = %+v", p)
 	}
-	if o.Name != "other" || o.Mark != "🟢" || o.Default || !o.Current || len(o.Args) != 0 || o.Folder != other.FleetDir {
+	if o.Name != "other" || o.Mark != "🟢" || o.Space != "🟢 Other" || o.Default || !o.Current || len(o.Args) != 0 || o.Folder != other.FleetDir {
 		t.Errorf("other = %+v", o)
 	}
 
@@ -248,7 +248,7 @@ func TestFleetsCommand(t *testing.T) {
 	if p.Name != "personal" || !p.Current || p.Folder != def.FleetDir {
 		t.Errorf("personal = %+v", p)
 	}
-	if o.Name != "other" || o.Current || o.Mark != "" || !slices.Equal(o.Args, []string{"--fleet", "other"}) || o.Folder != other.FleetDir {
+	if o.Name != "other" || o.Current || o.Mark != "" || o.Space != "" || !slices.Equal(o.Args, []string{"--fleet", "other"}) || o.Folder != other.FleetDir {
 		t.Errorf("other from default = %+v", o)
 	}
 }

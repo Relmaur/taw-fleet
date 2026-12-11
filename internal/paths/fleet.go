@@ -27,7 +27,10 @@ const DefaultFleetName = "default"
 type Fleet struct {
 	Name string // "default" unless the settings' [fleet] name says otherwise
 	Mark string // shown beside the name (an emoji), optional
-	File string // the settings file
+	// HerdrSpace is the Herdr space the fleet's tabs open in, by its name
+	// (the dashboard mod looks it up); "" = the space shown.
+	HerdrSpace string
+	File       string // the settings file
 	// Default is true for the settings at SettingsDir/config.toml: that fleet
 	// keeps taw-fleet's classic folders, so nothing has to move.
 	Default bool
@@ -51,6 +54,7 @@ func (f Fleet) Filtered() bool { return len(f.Include) > 0 || len(f.Exclude) > 0
 type FleetSettings struct {
 	Name    string   `toml:"name"`
 	Mark    string   `toml:"mark"`
+	Space   string   `toml:"herdr_space"`
 	Dir     string   `toml:"dir"`
 	Include []string `toml:"include"`
 	Exclude []string `toml:"exclude"`
@@ -75,6 +79,9 @@ func (s FleetSettings) Check() error {
 	}
 	if utf8.RuneCountInString(s.Mark) > 8 || strings.ContainsAny(s.Mark, "\n\r\t") {
 		return errors.New("fleet mark: one line, 8 characters at most")
+	}
+	if utf8.RuneCountInString(s.Space) > 64 || strings.ContainsAny(s.Space, "\n\r\t") {
+		return errors.New("fleet herdr_space: one line, 64 characters at most")
 	}
 	if len(s.Include) > 0 && len(s.Exclude) > 0 {
 		return errors.New("fleet: use include or exclude, not both")
@@ -181,7 +188,7 @@ func (p Paths) WithFleet(file string) (Paths, error) {
 	out := p
 	out.root = r
 	out.CacheDir, out.DataDir, out.ConfigDir, out.FleetDir = r.cache, r.data, r.config, r.fleet
-	out.Fleet = Fleet{Name: s.Name, Mark: s.Mark, File: file, Default: isDefault, Include: s.Include, Exclude: s.Exclude}
+	out.Fleet = Fleet{Name: s.Name, Mark: s.Mark, HerdrSpace: s.Space, File: file, Default: isDefault, Include: s.Include, Exclude: s.Exclude}
 	if isDefault {
 		if out.Fleet.Name == "" {
 			out.Fleet.Name = DefaultFleetName

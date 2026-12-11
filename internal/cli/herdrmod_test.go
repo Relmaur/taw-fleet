@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -128,8 +129,31 @@ func TestModContract(t *testing.T) {
 			t.Errorf("main.js has %q", loc)
 		}
 	}
-	if !strings.Contains(src, `"role=fleet-chat"`) {
-		t.Error("Claude's tab must be labelled role=fleet-chat")
+	// Every tab is labelled role=fleet-<kind>, its kind one of herdr.Kinds.
+	if !strings.Contains(src, "`role=fleet-${kind}`") {
+		t.Error("tabs must be labelled role=fleet-<kind>")
+	}
+	var kinds []string
+	if m := regexp.MustCompile(`const KINDS = \[([^\]]*)\];`).FindStringSubmatch(src); m != nil {
+		for _, k := range strings.Split(m[1], ",") {
+			kinds = append(kinds, strings.Trim(strings.TrimSpace(k), `"`))
+		}
+	}
+	if !slices.Equal(kinds, herdr.Kinds) {
+		t.Errorf("main.js KINDS = %v, herdr.Kinds = %v", kinds, herdr.Kinds)
+	}
+	for _, re := range []string{`cliTab\([^,]+, "([^"]*)"`, `site: [^,]+, kind: "([^"]*)"`, `\.claude\([^;]*?, "([^"]*)", (?:""|prompt)`} {
+		for _, k := range regexp.MustCompile(re).FindAllStringSubmatch(src, -1) {
+			if !slices.Contains(herdr.Kinds, k[1]) {
+				t.Errorf("a tab of kind %q: %s", k[1], k[0])
+			}
+		}
+	}
+	if !strings.Contains(src, `claude(r.fleet, r.theme?.real_path ?? r.site.path, r.site.slug, "chat"`) {
+		t.Error("Claude here must be a chat tab")
+	}
+	if !strings.Contains(src, `"handoff", prompt`) {
+		t.Error("Claude with a prompt must be a handoff tab")
 	}
 
 	raw, err := herdr.ModFile("mod.json")

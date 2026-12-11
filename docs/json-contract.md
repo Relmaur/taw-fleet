@@ -29,7 +29,7 @@ site's WordPress admin password (`--no-password` leaves it out).
 
 | Command | Its fields after `schema` and `fleet` |
 |---|---|
-| `fleets` | `fleets`: each fleet's `name`, `default`, `current`, `settings`, `args` (put them before a command to run it on that fleet: `["--fleet", name]`, `[]` for the current one); the current fleet's `mark` and `folder`, a linked fleet's `folder`. Only the current fleet's settings are read: another fleet's `name` is its file's name (`default` for the default fleet), and its own output's `fleet` is its real name |
+| `fleets` | `fleets`: each fleet's `name`, `default`, `current`, `settings`, `args` (put them before a command to run it on that fleet: `["--fleet", name]`, `[]` for the current one); the current fleet's `mark`, `folder` and `herdr_space` (the Herdr space its tabs open in, by name), a linked fleet's `folder`. Only the current fleet's settings are read: another fleet's `name` is its file's name (`default` for the default fleet), and its own output's `fleet` is its real name |
 | `list` | `sites`, `scanned_at`, `latest` (newest releases), `errors` (a source that failed) |
 | `show <site>` | `site`, `findings`, `latest`, `notes` (newest first) |
 | `doctor [site]` | `scanned_at`, `counts` (by severity), `findings` (each with `code`, `severity`, `fix`), `clean` (sites with nothing to report) |

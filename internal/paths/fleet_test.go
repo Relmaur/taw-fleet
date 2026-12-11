@@ -37,12 +37,12 @@ func TestDefaultFleetKeepsClassicPaths(t *testing.T) {
 
 	// Its [fleet] table names it, moves its folder and leaves a site out, but
 	// its state stays where it was (no migration).
-	writeFile(t, p.SettingsFile(), "editor = \"code\"\n[fleet]\nname = \"personal\"\nmark = \"🌑\"\ndir = \"~/Fleet\"\nexclude = [\"acme-site\"]\n")
+	writeFile(t, p.SettingsFile(), "editor = \"code\"\n[fleet]\nname = \"personal\"\nmark = \"🌑\"\nherdr_space = \"🌑 Personal\"\ndir = \"~/Fleet\"\nexclude = [\"acme-site\"]\n")
 	got, err = p.WithFleet("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Fleet.Name != "personal" || got.Fleet.Mark != "🌑" || got.FleetDir != filepath.Join(home, "Fleet") || got.DataDir != p.DataDir {
+	if got.Fleet.Name != "personal" || got.Fleet.Mark != "🌑" || got.Fleet.HerdrSpace != "🌑 Personal" || got.FleetDir != filepath.Join(home, "Fleet") || got.DataDir != p.DataDir {
 		t.Errorf("named default = %+v", got)
 	}
 	if got.Fleet.Has("acme-site") || !got.Fleet.Has("acme") {
@@ -98,6 +98,7 @@ func TestNamedFleetRefusals(t *testing.T) {
 		"[fleet]\nname = \"X Y\"\ndir = \"~/X\"\n":                                 "fleet name",
 		"[fleet]\nname = \"x\"\ndir = \"~/X\"\ninclude=[\"a\"]\nexclude=[\"b\"]\n": "not both",
 		"[fleet]\nname = \"x\"\ndir = \"~/X\"\ninclude=[\"../a\"]\n":               "isn't a Local site folder",
+		"[fleet]\nname = \"x\"\ndir = \"~/X\"\nherdr_space = \"a\\tb\"\n":          "herdr_space",
 	}
 	for body, want := range cases {
 		file := filepath.Join(home, "f.toml")

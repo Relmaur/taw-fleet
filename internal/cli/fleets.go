@@ -132,7 +132,8 @@ func fleetLine(p paths.Paths) string {
 // "default"), and their own `--json` output names them.
 type FleetInfo struct {
 	Name     string   `json:"name"`
-	Mark     string   `json:"mark,omitempty"` // the current fleet's only
+	Mark     string   `json:"mark,omitempty"`        // the current fleet's only
+	Space    string   `json:"herdr_space,omitempty"` // the current fleet's only: the Herdr space its tabs open in
 	Default  bool     `json:"default"`
 	Current  bool     `json:"current"`          // the fleet this command ran on
 	Settings string   `json:"settings"`         // its settings file
@@ -148,7 +149,7 @@ func Fleets(p paths.Paths) []FleetInfo {
 	add := func(file string, def bool, name string) {
 		info := FleetInfo{Name: name, Default: def, Settings: file, Args: []string{"--fleet", name}}
 		if file == cur.File || (def && cur.Default) {
-			info = FleetInfo{Name: cur.Name, Mark: cur.Mark, Default: def, Current: true, Settings: cur.File, Folder: p.FleetDir, Args: []string{}}
+			info = FleetInfo{Name: cur.Name, Mark: cur.Mark, Space: cur.HerdrSpace, Default: def, Current: true, Settings: cur.File, Folder: p.FleetDir, Args: []string{}}
 		} else if !def {
 			info.Folder = p.LinkedFleetDir(name)
 		}

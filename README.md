@@ -723,6 +723,7 @@ was. Its `[fleet]` table is optional:
 [fleet]
 name = "personal"       # shown in --json ("fleet") and in the dashboard; default "default"
 mark = "🌑"             # shown beside the name (optional)
+herdr_space = "🌑 Personal" # the Herdr space the dashboard mod opens this fleet's tabs in (optional)
 exclude = ["acme-site"] # every Local site but these (folder names)
 ```
 
@@ -800,18 +801,45 @@ taw-fleet herdr install           # into Herdr's mods folder (taw-fleet herdr in
 Then open it from Herdr's command palette (**TAW Fleet**, group TAW Fleet), or place it in a layout:
 it works as a whole tab and as a narrow block (280–480 px, where each site is a card). It shows every
 fleet on this Mac, each in its own section: the sites and their themes, taw/core (▲ when behind), the
-production site (LIVE), open client comments (FB), git, the findings, and the selected site's details
-and notes. Keys when it has the keyboard: ↑/↓ (or j/k), enter for details, **c** Claude Code here (a
-new tab in the theme's folder), **e** the editor, **g** the repository, **o** the site, **r** refresh.
+production site (LIVE), open client comments (FB), git and open pull requests (⇡), the findings, and
+the selected site's details, notes and actions. ↑/↓ (or j/k) move, enter shows a site's details.
+
+**Actions** are the terminal dashboard's, by the same keys, and the details list them all by group
+(one that can't run now is dimmed and says why). Each runs taw-fleet's own command:
+
+- What takes a while opens a **new Herdr tab** running it, in the theme's folder: work on it (**w**),
+  update (**u**, **U** for all), merge (**M**), pull content (**C**), publish (**p**) and its undo
+  (**x**), a restore point (**z**), the monthly report (**m**), the scaffold check (**y**, **Y**) and
+  apply (**S**), a new site (**n**), a terminal (**t**). The tab stays when the command ends, with its
+  output.
+- What changes something **asks first in Herdr's confirm dialog**, then runs with `--yes`: update this
+  site, apply the scaffold, merge (when the theme has one pull request), start/stop (**s**), restart
+  (**R**), back to the site's branch (**D**). What has to show you something before you decide asks
+  in its tab instead, after showing it: pull's preview, undo's list, which restore point, which pull
+  request when there are several, update all's list of what it leaves out, publish's review in your
+  browser.
+- Start/stop, restart and the branch switch run in the background; a notification says how it went.
+- Claude Code opens in a new tab: **c** in the theme's folder, **>** in the fleet's folder, **A** with
+  the update prompt (`taw-fleet handoff`), **X** with the resolve-comments prompt
+  (`taw-fleet comments <site> --prompt`).
+- **e** editor, **f** Finder, **b** (or **o**) the site, **B** wp-admin, **P** production, **g** the
+  repository, **G** its pull requests, **F** the BugSmash comments.
+- **N** writes a note (enter adds it, esc leaves the box).
+
+Every tab is labelled `role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update,
+work or run). A fleet's tabs open in the Herdr space its settings name (`herdr_space` under
+`[fleet]`, by the space's name), else in the one shown. Still only in the terminal dashboard: tags
+(**T**), the skill picker (**a**) and the next setup step (**I**).
 
 It reads only taw-fleet's `--json` (schema 1, see `docs/json-contract.md`), running taw-fleet with
 each fleet's own `args`, so one fleet's settings never reach another's commands. Every few minutes it
-reads taw-fleet's caches; **r** (or ↻, or the palette's *Refresh TAW Fleet*) asks GitHub, production
-and BugSmash again. Colors come from your Herdr theme. Run `taw-fleet herdr install` again after
-upgrading taw-fleet; a mod that meets a newer schema says so instead of guessing.
+reads taw-fleet's caches; **L** (or ↻, or the palette's *Refresh TAW Fleet*) asks GitHub, production
+and BugSmash again, and **r** reads every fleet again. Pull requests are read when it opens and on
+**L**. Colors come from your Herdr theme. Run `taw-fleet herdr install` again after upgrading
+taw-fleet; a mod that meets a newer schema says so instead of guessing.
 
-Today it reads and opens things. Actions (update, publish, merge…) and watch alerts come next; until
-then, and after, the terminal dashboard keeps working as it always has.
+Watch alerts come next. Until the mod does everything the terminal dashboard does, and after, the
+terminal dashboard keeps working as it always has.
 
 ## AI apps (MCP)
 
