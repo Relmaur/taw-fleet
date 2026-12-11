@@ -146,8 +146,11 @@ func ReadFleetSettings(file string) (FleetSettings, error) {
 // still name it, give its folder and leave sites out. Any other fleet needs
 // a name and a folder, and its own state (settings next to the companion's
 // key pins, caches, data) lives under fleets/<name> in taw-fleet's folders,
-// so two fleets never share a file. Its folder can't be the default fleet's
-// folder or inside it.
+// so two fleets never share a file. Its folder can't overlap taw-fleet's own
+// folder (~/TAW Fleet). In SettingsDir/fleets its name must be the file's.
+//
+// Only file is read: never the default fleet's settings, nor another
+// fleet's, so one fleet's settings stay out of another's commands.
 func (p Paths) WithFleet(file string) (Paths, error) {
 	def := p.SettingsFile()
 	if file == "" {
@@ -179,7 +182,6 @@ func (p Paths) WithFleet(file string) (Paths, error) {
 	out.root = r
 	out.CacheDir, out.DataDir, out.ConfigDir, out.FleetDir = r.cache, r.data, r.config, r.fleet
 	out.Fleet = Fleet{Name: s.Name, Mark: s.Mark, File: file, Default: isDefault, Include: s.Include, Exclude: s.Exclude}
-	classicFleetDir := r.fleet
 	if isDefault {
 		if out.Fleet.Name == "" {
 			out.Fleet.Name = DefaultFleetName
@@ -195,24 +197,15 @@ func (p Paths) WithFleet(file string) (Paths, error) {
 	if s.Dir == "" {
 		return p, fmt.Errorf("%s: a fleet's settings need [fleet] dir (its folder)", file)
 	}
-	if defSettings, err := ReadFleetSettings(def); err == nil {
-		defName := defSettings.Name
-		if defName == "" {
-			defName = DefaultFleetName
-		}
-		if defName == s.Name {
-			return p, fmt.Errorf("%s: fleet name %q is the default fleet's", file, s.Name)
-		}
-		if defSettings.Dir != "" {
-			classicFleetDir = p.Expand(defSettings.Dir)
-		}
+	if filepath.Dir(file) == p.FleetsDir() && strings.TrimSuffix(filepath.Base(file), ".toml") != s.Name {
+		return p, fmt.Errorf("%s: [fleet] name %q must match the file's name", file, s.Name)
 	}
 	dir := p.Expand(s.Dir)
 	if !filepath.IsAbs(dir) {
 		return p, fmt.Errorf("%s: fleet dir %q must be a full path (or start with ~/)", file, s.Dir)
 	}
-	if Within(dir, classicFleetDir) {
-		return p, fmt.Errorf("%s: fleet dir %s is inside the default fleet's folder", file, dir)
+	if Within(dir, r.fleet) || Within(r.fleet, dir) {
+		return p, fmt.Errorf("%s: fleet dir %s overlaps taw-fleet's own folder %s", file, dir, r.fleet)
 	}
 	out.FleetDir = dir
 	out.ConfigDir = filepath.Join(r.config, "fleets", s.Name)
@@ -252,4 +245,53 @@ func sameFile(a, b string) bool {
 func Within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// FleetByFolder is the settings file of the named fleet whose folder holds
+// cwd, or "". Only links are followed, never read: a fleet whose
+// fleets/<name>.toml links to a file kept in its own folder is found from
+// anywhere in that folder; a plain file there is found only by --fleet.
+func (p Paths) FleetByFolder(cwd string) string {
+	actual := resolved(cwd)
+	for _, name := range p.FleetNames() {
+		if dir := p.LinkedFleetDir(name); dir != "" && (Within(cwd, dir) || Within(actual, resolved(dir))) {
+			return p.NamedFleetFile(name)
+		}
+	}
+	return ""
+}
+
+// resolved is path with its links followed, as far as it exists.
+func resolved(path string) string {
+	for dir, rest := filepath.Clean(path), ""; ; {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
+}
+
+// LinkedFleetDir is the folder holding the file fleets/<name>.toml links
+// to, or "" when it isn't a link (or the link is broken).
+func (p Paths) LinkedFleetDir(name string) string {
+	f := p.NamedFleetFile(name)
+	if fi, err := os.Lstat(f); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return ""
+	}
+	target, err := os.Readlink(f)
+	if err != nil {
+		return ""
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(f), target)
+	}
+	if _, err := os.Lstat(target); err != nil {
+		return ""
+	}
+	return filepath.Dir(filepath.Clean(target))
 }

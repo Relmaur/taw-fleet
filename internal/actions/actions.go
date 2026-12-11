@@ -226,6 +226,7 @@ func (a *Actions) launch(ctx context.Context, ls LaunchScript, prompt, script, b
 	if ls.Claude, err = a.Claude(); err != nil {
 		return "", false, err
 	}
+	ls.Env = a.Paths.Env()
 	if a.inHerdr() {
 		if err := os.MkdirAll(filepath.Dir(ls.Prompt), 0o700); err != nil {
 			return "", false, err
@@ -306,7 +307,7 @@ func (a *Actions) ChatTab(ctx context.Context, folder, site string) (string, err
 	if site != "" {
 		name += " " + site
 	}
-	body := "#!/bin/sh\n# taw-fleet: " + name + "\ncd " + shq(folder) + " || exit 1\n"
+	body := "#!/bin/sh\n# taw-fleet: " + name + "\ncd " + shq(folder) + " || exit 1\n" + exports(a.Paths.Env())
 	if filepath.IsAbs(claude) {
 		body += `command -v claude >/dev/null 2>&1 || PATH="$PATH":` + shq(filepath.Dir(claude)) + "\n"
 	}
@@ -385,6 +386,7 @@ func (a *Actions) TTY(ctx context.Context) string {
 type LaunchScript struct {
 	Title, Dir, Claude, Prompt string
 	Args                       []string // more claude arguments (--add-dir …), before the prompt
+	Env                        []string // KEY=value exported first (the fleet: $TAW_FLEET_CONFIG)
 	Done                       string   // touched when Claude Code exits
 	Bounds                     Bounds   // where the window goes (Terminal); zero = leave it
 	CloseTerminal              bool     // close the Terminal window after a clean exit
@@ -396,7 +398,8 @@ type LaunchScript struct {
 func (l LaunchScript) String() string {
 	out := "#!/bin/sh\n" +
 		"# taw-fleet handoff: " + strings.ReplaceAll(l.Title, "\n", " ") + "\n" +
-		"cd " + shq(l.Dir) + " || exit 1\n"
+		"cd " + shq(l.Dir) + " || exit 1\n" +
+		exports(l.Env)
 	if l.Bounds != (Bounds{}) {
 		b := l.Bounds
 		out += fmt.Sprintf(`osascript -e "tell application \"Terminal\" to set bounds of (first window whose tty is \"$(tty)\") to {%d, %d, %d, %d}" >/dev/null 2>&1`+"\n", b[0], b[1], b[2], b[3])
@@ -423,6 +426,18 @@ func (l LaunchScript) String() string {
 		"touch " + shq(l.Done) + "\n"
 	if l.CloseTerminal {
 		out += "[ $status -eq 0 ] || exit $status\n" + closeOwnWindow
+	}
+	return out
+}
+
+// exports is a script's `export KEY='value'` lines, so Claude Code (and any
+// taw-fleet it runs) stays on the fleet that started it.
+func exports(env []string) string {
+	out := ""
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			out += "export " + k + "=" + shq(v) + "\n"
+		}
 	}
 	return out
 }

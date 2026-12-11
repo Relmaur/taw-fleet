@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Relmaur/taw-fleet/internal/paths"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 )
 
 // fleetFlags reads --config <file> and --fleet <name> from the command line
@@ -51,9 +50,10 @@ func fleetFlags(args []string) (file, name string, err error) {
 
 // SelectFleet returns the paths for the fleet the command line names
 // (--config, --fleet), else the one $TAW_FLEET_CONFIG named, else the fleet
-// whose folder (or one of whose sites) holds cwd, else the default fleet.
-// The last keeps Claude in another fleet's folder, or in one of its themes,
-// on that fleet when it runs a plain `taw-fleet` in a shell.
+// whose folder holds cwd (a fleets/<name>.toml linked to a file in it), else
+// the default fleet. The last keeps Claude in another fleet's folder on that
+// fleet when it runs a plain `taw-fleet` in a shell; what taw-fleet starts
+// itself gets $TAW_FLEET_CONFIG.
 func SelectFleet(p paths.Paths, args []string, cwd string) (paths.Paths, error) {
 	file, name, err := fleetFlags(args)
 	if err != nil {
@@ -65,7 +65,7 @@ func SelectFleet(p paths.Paths, args []string, cwd string) (paths.Paths, error) 
 		}
 	}
 	if file == "" && p.Getenv(paths.ConfigEnv) == "" && cwd != "" {
-		file = scan.FleetByFolder(p, cwd)
+		file = p.FleetByFolder(cwd)
 	}
 	if file == "" {
 		return p, nil
@@ -73,24 +73,30 @@ func SelectFleet(p paths.Paths, args []string, cwd string) (paths.Paths, error) 
 	return p.WithFleet(file)
 }
 
-// fleetFile is the settings file of the fleet called name.
+// fleetFile is the settings file of the fleet called name. A named fleet's
+// file is found by its name alone; only a name no file has is checked
+// against the default fleet's settings, so `--fleet <name>` opens no other
+// fleet's file.
 func fleetFile(p paths.Paths, name string) (string, error) {
-	def, err := p.WithFleet("")
-	if err != nil {
-		return "", err
-	}
-	if name == def.Fleet.Name {
+	if name == paths.DefaultFleetName {
 		return p.SettingsFile(), nil
 	}
 	if err := paths.CheckFleetName(name); err != nil {
 		return "", err
 	}
-	f := p.NamedFleetFile(name)
-	if _, err := os.Stat(f); err != nil {
-		known := append([]string{def.Fleet.Name}, p.FleetNames()...)
-		return "", fmt.Errorf("no fleet %q (fleets: %s)", name, strings.Join(known, ", "))
+	if f := p.NamedFleetFile(name); exists(f) {
+		return f, nil
 	}
-	return f, nil
+	if s, err := paths.ReadFleetSettings(p.SettingsFile()); err == nil && s.Name == name {
+		return p.SettingsFile(), nil
+	}
+	known := append([]string{paths.DefaultFleetName}, p.FleetNames()...)
+	return "", fmt.Errorf("no fleet %q (fleets: %s)", name, strings.Join(known, ", "))
+}
+
+func exists(f string) bool {
+	_, err := os.Stat(f)
+	return err == nil
 }
 
 // addFleetFlags declares --config and --fleet on the root. Execute has read
@@ -121,35 +127,31 @@ func fleetLine(p paths.Paths) string {
 
 // FleetInfo is one fleet in `taw-fleet fleets --json`: what a reader needs
 // to run taw-fleet on it (args) and to show it. Its sites aren't listed:
-// each fleet's own `list --json` has them.
+// each fleet's own `list --json` has them. Only the current fleet's settings
+// are read; the others are listed by their file's name (the default fleet by
+// "default"), and their own `--json` output names them.
 type FleetInfo struct {
 	Name     string   `json:"name"`
-	Mark     string   `json:"mark,omitempty"`
+	Mark     string   `json:"mark,omitempty"` // the current fleet's only
 	Default  bool     `json:"default"`
-	Current  bool     `json:"current"`  // the fleet this command ran on
-	Settings string   `json:"settings"` // its settings file
-	Folder   string   `json:"folder"`   // its fleet folder
-	Args     []string `json:"args"`     // what to put before a command to run it on this fleet (--config <file>; none for the default)
-	Error    string   `json:"error,omitempty"`
+	Current  bool     `json:"current"`          // the fleet this command ran on
+	Settings string   `json:"settings"`         // its settings file
+	Folder   string   `json:"folder,omitempty"` // its fleet folder: the current fleet's, or a linked fleet's
+	Args     []string `json:"args"`             // what to put before a command to run it on this fleet (none for the current one)
 }
 
-// Fleets lists the default fleet and every fleet in SettingsDir/fleets.
+// Fleets lists the default fleet and every fleet in SettingsDir/fleets,
+// reading no settings but the current fleet's (already read).
 func Fleets(p paths.Paths) []FleetInfo {
-	base := p
-	cur := p.Fleet.File
+	cur := p.Fleet
 	var out []FleetInfo
 	add := func(file string, def bool, name string) {
-		fp, err := base.WithFleet(file)
-		info := FleetInfo{Name: name, Default: def, Settings: file, Args: []string{}}
-		if err != nil {
-			info.Error = err.Error()
-		} else {
-			info.Name, info.Mark, info.Folder, info.Args = fp.Fleet.Name, fp.Fleet.Mark, fp.FleetDir, fp.Args()
-			if info.Args == nil {
-				info.Args = []string{}
-			}
+		info := FleetInfo{Name: name, Default: def, Settings: file, Args: []string{"--fleet", name}}
+		if file == cur.File || (def && cur.Default) {
+			info = FleetInfo{Name: cur.Name, Mark: cur.Mark, Default: def, Current: true, Settings: cur.File, Folder: p.FleetDir, Args: []string{}}
+		} else if !def {
+			info.Folder = p.LinkedFleetDir(name)
 		}
-		info.Current = file == cur
 		out = append(out, info)
 	}
 	add(p.SettingsFile(), true, paths.DefaultFleetName)
@@ -185,11 +187,14 @@ func newFleetsCmd(d Deps) *cobra.Command {
 					name += p.Fg(p.Muted).Render("  (this one)")
 				}
 				b.WriteString(name + "\n")
-				if f.Error != "" {
-					b.WriteString("  " + p.Fg(p.Err).Render(f.Error) + "\n")
-					continue
+				lines := "  settings " + f.Settings
+				if f.Folder != "" {
+					lines += "\n  folder   " + f.Folder
 				}
-				b.WriteString(p.Fg(p.Muted).Render("  settings "+f.Settings+"\n  folder   "+f.Folder) + "\n")
+				if !f.Current {
+					lines += "\n  run      taw-fleet " + strings.Join(f.Args, " ") + " …"
+				}
+				b.WriteString(p.Fg(p.Muted).Render(lines) + "\n")
 			}
 			_, err := lipgloss.Fprint(cmd.OutOrStdout(), b.String())
 			return err

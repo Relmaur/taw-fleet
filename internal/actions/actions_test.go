@@ -578,3 +578,16 @@ func TestUpdateQuestionFollowsTheThemeKind(t *testing.T) {
 		t.Errorf("block: %q", q)
 	}
 }
+
+// TestLaunchScriptKeepsTheFleet: Claude Code started for a named fleet gets
+// its settings file, so a taw-fleet it runs stays on that fleet.
+func TestLaunchScriptKeepsTheFleet(t *testing.T) {
+	s := LaunchScript{Title: "t", Dir: "/x", Claude: "claude", Prompt: "/p", Done: "/d",
+		Env: []string{"TAW_FLEET_CONFIG=/Users/j/Work/Acme Studio/Fleet/fleet.toml"}}.String()
+	if !strings.Contains(s, "export TAW_FLEET_CONFIG='/Users/j/Work/Acme Studio/Fleet/fleet.toml'\n") {
+		t.Errorf("script:\n%s", s)
+	}
+	if strings.Contains(LaunchScript{Title: "t", Dir: "/x", Claude: "claude", Prompt: "/p", Done: "/d"}.String(), "export") {
+		t.Error("the default fleet exports nothing")
+	}
+}

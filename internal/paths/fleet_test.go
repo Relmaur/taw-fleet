@@ -92,8 +92,8 @@ func TestNamedFleetRefusals(t *testing.T) {
 	cases := map[string]string{
 		"[fleet]\ndir = \"~/X\"\n":                                                 "need [fleet] name",
 		"[fleet]\nname = \"x\"\n":                                                  "need [fleet] dir",
-		"[fleet]\nname = \"personal\"\ndir = \"~/X\"\n":                            "is the default fleet's",
-		"[fleet]\nname = \"x\"\ndir = \"~/TAW Fleet/x\"\n":                         "inside the default fleet's folder",
+		"[fleet]\nname = \"x\"\ndir = \"~/TAW Fleet/x\"\n":                         "overlaps taw-fleet's own folder",
+		"[fleet]\nname = \"x\"\ndir = \"~\"\n":                                     "overlaps taw-fleet's own folder",
 		"[fleet]\nname = \"x\"\ndir = \"rel\"\n":                                   "must be a full path",
 		"[fleet]\nname = \"X Y\"\ndir = \"~/X\"\n":                                 "fleet name",
 		"[fleet]\nname = \"x\"\ndir = \"~/X\"\ninclude=[\"a\"]\nexclude=[\"b\"]\n": "not both",
@@ -108,6 +108,43 @@ func TestNamedFleetRefusals(t *testing.T) {
 	}
 	if _, err := p.WithFleet(filepath.Join(home, "missing.toml")); err == nil {
 		t.Error("a missing fleet file must fail")
+	}
+	// In fleets/, the name is the file's.
+	writeFile(t, p.NamedFleetFile("y"), "[fleet]\nname = \"x\"\ndir = \"~/X\"\n")
+	if _, err := p.WithFleet(p.NamedFleetFile("y")); err == nil || !strings.Contains(err.Error(), "must match the file's name") {
+		t.Errorf("name vs file: %v", err)
+	}
+}
+
+func TestFleetByFolder(t *testing.T) {
+	home := t.TempDir()
+	p := ForHome(home, nil)
+	kept := filepath.Join(home, "Work", "Acme Studio", "Fleet", "fleet.toml")
+	writeFile(t, kept, "[fleet]\nname = \"acme-studio\"\ndir = \"~/Work/Acme Studio/Fleet\"\n")
+	if err := os.MkdirAll(p.FleetsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(kept, p.NamedFleetFile("acme-studio")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, p.NamedFleetFile("plain"), "[fleet]\nname = \"plain\"\ndir = \"~/Work/Plain\"\n")
+	// Neither file is read to find the folder.
+	for _, f := range []string{kept, p.NamedFleetFile("plain")} {
+		if err := os.Chmod(f, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := p.FleetByFolder(filepath.Join(home, "Work", "Acme Studio", "Fleet", "sites")); got != p.NamedFleetFile("acme-studio") {
+		t.Errorf("linked fleet: %q", got)
+	}
+	if got := p.FleetByFolder(filepath.Join(home, "Work", "Plain")); got != "" {
+		t.Errorf("a plain file is found only by --fleet: %q", got)
+	}
+	if got := p.FleetByFolder(home); got != "" {
+		t.Errorf("home: %q", got)
+	}
+	if d := p.LinkedFleetDir("acme-studio"); d != filepath.Dir(kept) {
+		t.Errorf("linked dir = %q", d)
 	}
 }
 

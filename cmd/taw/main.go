@@ -29,7 +29,7 @@ func run(args []string) int {
 	if err == nil && os.Getenv(paths.ConfigEnv) == "" {
 		// In a theme of another fleet's site, work on that fleet.
 		if cwd, cerr := os.Getwd(); cerr == nil {
-			if file := scan.FleetByFolder(p, cwd); file != "" {
+			if file := p.FleetByFolder(cwd); file != "" {
 				p, err = p.WithFleet(file)
 			}
 		}

@@ -726,8 +726,14 @@ mark = "🌑"             # shown beside the name (optional)
 exclude = ["acme-site"] # every Local site but these (folder names)
 ```
 
-**Another fleet** has its own settings file, `~/.config/taw-fleet/fleets/<name>.toml` (a file, or a
-link to one kept elsewhere). It needs a name and a folder, and says which sites it holds:
+**Another fleet** has its own settings file, `~/.config/taw-fleet/fleets/<name>.toml`. Keep the file
+in the fleet's own folder and link to it, so a client's settings live with the client's work:
+
+```sh
+ln -s "$HOME/Work/Acme Studio/Fleet/fleet.toml" ~/.config/taw-fleet/fleets/acme-studio.toml
+```
+
+It needs a name (the file's name in `fleets/`) and a folder, and says which sites it holds:
 
 ```toml
 [fleet]
@@ -740,16 +746,22 @@ include = ["acme-site"]          # only these Local sites
 production_url = "https://acme.example"
 ```
 
-Use `include` or `exclude`, not both. The folder can't be inside the default fleet's folder. The rest
-of its state goes under `fleets/<name>/` in taw-fleet's cache, data and settings folders.
+Use `include` or `exclude`, not both. The folder can't overlap `~/TAW Fleet`. The rest of its state
+goes under `fleets/<name>/` in taw-fleet's cache, data and settings folders.
+
+**One fleet never reads another's settings.** A command reads only its own fleet's file. `fleets`
+lists the others by their file's name; `--fleet <name>` opens `fleets/<name>.toml` and nothing else
+(only a name no file has is looked up in the default fleet's settings).
 
 **Picking a fleet** (the first that applies):
 
 1. `--fleet <name>` or `--config <file>` on the command line;
 2. `$TAW_FLEET_CONFIG`;
-3. the working folder: inside a fleet's folder, or inside a Local site (or a theme linked into it)
-   that a fleet's `include` holds. So Claude working in a fleet's folder or in one of its themes
-   stays on that fleet when it runs a plain `taw-fleet` in a shell;
+3. the working folder: inside the folder that holds the file a `fleets/<name>.toml` link points to
+   (found from the link alone; a plain file in `fleets/` is picked only by `--fleet`). So Claude
+   working in that fleet's folder stays on it when it runs a plain `taw-fleet` in a shell. Claude
+   Code that taw-fleet starts (hand-offs, the chat, update-all) gets `$TAW_FLEET_CONFIG`, so it
+   stays on the fleet in a theme's folder too;
 4. the default fleet.
 
 ```sh

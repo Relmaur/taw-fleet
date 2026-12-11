@@ -29,8 +29,17 @@ func twoFleets(t *testing.T) (def, other paths.Paths) {
 	}`)
 	write(t, p.SettingsFile(), "[fleet]\nname = \"personal\"\nexclude = [\"bravo\"]\n\n"+
 		"[sites.acme]\nproduction_url = \"https://acme.mx\"\n\n[sites.bravo]\nproduction_url = \"https://bravo.example\"\nnotes = \"bravo's own\"\n")
-	write(t, p.NamedFleetFile("other"), "[fleet]\nname = \"other\"\nmark = \"🟢\"\ndir = \"~/Work/Other/Fleet\"\ninclude = [\"bravo\"]\n\n"+
+	// The other fleet's settings are kept in its own folder; fleets/other.toml
+	// links to them.
+	kept := filepath.Join(p.Home, "Work", "Other", "Fleet", "fleet.toml")
+	write(t, kept, "[fleet]\nname = \"other\"\nmark = \"🟢\"\ndir = \"~/Work/Other/Fleet\"\ninclude = [\"bravo\"]\n\n"+
 		"[sites.bravo]\nproduction_url = \"https://bravo.example\"\n")
+	if err := os.MkdirAll(p.FleetsDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(kept, p.NamedFleetFile("other")); err != nil {
+		t.Fatal(err)
+	}
 	var err error
 	if def, err = p.WithFleet(""); err != nil {
 		t.Fatal(err)
@@ -74,21 +83,22 @@ func TestSelectFleet(t *testing.T) {
 	if err != nil || !got.Fleet.Default {
 		t.Errorf("--fleet personal: %v %+v", err, got.Fleet)
 	}
-	if _, err = SelectFleet(base, []string{"--fleet", "nope"}, ""); err == nil || !strings.Contains(err.Error(), "fleets: personal, other") {
+	if _, err = SelectFleet(base, []string{"--fleet", "nope"}, ""); err == nil || !strings.Contains(err.Error(), "fleets: default, other") {
 		t.Errorf("unknown fleet: %v", err)
 	}
 
-	// No flag: the folder picks. The other fleet's folder, or the site it holds…
-	for _, cwd := range []string{
-		filepath.Join(other.FleetDir, "sites", "bravo"),
-		filepath.Join(def.Home, "Local Sites", "bravo", "app", "public", "wp-content", "themes", "bravo-theme"),
-	} {
-		got, err = SelectFleet(base, nil, cwd)
-		if err != nil || got.Fleet.Name != "other" {
-			t.Errorf("cwd %s: %v %+v", cwd, err, got.Fleet)
-		}
+	got, err = SelectFleet(base, []string{"--fleet", "default"}, "")
+	if err != nil || !got.Fleet.Default {
+		t.Errorf("--fleet default: %v %+v", err, got.Fleet)
 	}
-	// …anything else stays on the default fleet.
+
+	// No flag: the folder picks. The other fleet's folder…
+	got, err = SelectFleet(base, nil, filepath.Join(other.FleetDir, "sites", "bravo"))
+	if err != nil || got.Fleet.Name != "other" {
+		t.Errorf("other's folder: %v %+v", err, got.Fleet)
+	}
+	// …anything else stays on the default fleet (a theme of another fleet's
+	// site too: what taw-fleet starts there gets $TAW_FLEET_CONFIG).
 	got, err = SelectFleet(base, nil, filepath.Join(def.Home, "Local Sites", "acme"))
 	if err != nil || got.Fleet.File != base.Fleet.File {
 		t.Errorf("acme cwd: %v %+v", err, got.Fleet)
@@ -216,12 +226,66 @@ func TestFleetsCommand(t *testing.T) {
 	if res.Fleet != "other" || len(res.Fleets) != 2 {
 		t.Fatalf("fleets = %s", out)
 	}
+	// Run on the other fleet: the default fleet is listed by name only.
 	p, o := res.Fleets[0], res.Fleets[1]
-	if p.Name != "personal" || !p.Default || p.Current || len(p.Args) != 0 || p.Folder != def.FleetDir {
+	if p.Name != "default" || !p.Default || p.Current || !slices.Equal(p.Args, []string{"--fleet", "default"}) || p.Folder != "" || p.Mark != "" {
+		t.Errorf("default = %+v", p)
+	}
+	if o.Name != "other" || o.Mark != "🟢" || o.Default || !o.Current || len(o.Args) != 0 || o.Folder != other.FleetDir {
+		t.Errorf("other = %+v", o)
+	}
+
+	// Run on the default fleet: the other is listed by name and its link.
+	out, err = run(t, def, "fleets", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Fleets = nil
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatal(err)
+	}
+	p, o = res.Fleets[0], res.Fleets[1]
+	if p.Name != "personal" || !p.Current || p.Folder != def.FleetDir {
 		t.Errorf("personal = %+v", p)
 	}
-	if o.Name != "other" || o.Mark != "🟢" || o.Default || !o.Current || !slices.Equal(o.Args, []string{"--config", other.Fleet.File}) {
-		t.Errorf("other = %+v", o)
+	if o.Name != "other" || o.Current || o.Mark != "" || !slices.Equal(o.Args, []string{"--fleet", "other"}) || o.Folder != other.FleetDir {
+		t.Errorf("other from default = %+v", o)
+	}
+}
+
+// TestNoOtherFleetsFile: a fleet's commands never open another fleet's
+// settings. Each side runs with the other's file unreadable.
+func TestNoOtherFleetsFile(t *testing.T) {
+	def, other := twoFleets(t)
+	lock := func(f string) func() {
+		if err := os.Chmod(f, 0); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = os.Chmod(f, 0o644) }
+	}
+	unlock := lock(other.Fleet.File)
+	base := paths.ForHome(def.Home, nil)
+	if _, err := SelectFleet(base, nil, filepath.Join(def.Home, "Local Sites", "acme")); err != nil {
+		t.Errorf("select default: %v", err)
+	}
+	for _, args := range [][]string{{"fleets", "--json"}, {"list", "--json"}} {
+		if _, err := run(t, def, args...); err != nil {
+			t.Errorf("default %v: %v", args, err)
+		}
+	}
+	unlock()
+
+	defer lock(def.Fleet.File)()
+	if _, err := SelectFleet(base, []string{"--fleet", "other"}, ""); err != nil {
+		t.Errorf("--fleet other: %v", err)
+	}
+	if _, err := SelectFleet(base, nil, filepath.Join(other.FleetDir, "x")); err != nil {
+		t.Errorf("other's folder: %v", err)
+	}
+	for _, args := range [][]string{{"fleets", "--json"}, {"list", "--json"}} {
+		if _, err := run(t, other, args...); err != nil {
+			t.Errorf("other %v: %v", args, err)
+		}
 	}
 }
 

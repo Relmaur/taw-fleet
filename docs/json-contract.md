@@ -29,7 +29,7 @@ site's WordPress admin password (`--no-password` leaves it out).
 
 | Command | Its fields after `schema` and `fleet` |
 |---|---|
-| `fleets` | `fleets`: each fleet's `name`, `mark`, `default`, `current`, `settings`, `folder`, `args` (put them before a command to run it on that fleet; `[]` for the default fleet), `error` |
+| `fleets` | `fleets`: each fleet's `name`, `default`, `current`, `settings`, `args` (put them before a command to run it on that fleet: `["--fleet", name]`, `[]` for the current one); the current fleet's `mark` and `folder`, a linked fleet's `folder`. Only the current fleet's settings are read: another fleet's `name` is its file's name (`default` for the default fleet), and its own output's `fleet` is its real name |
 | `list` | `sites`, `scanned_at`, `latest` (newest releases), `errors` (a source that failed) |
 | `show <site>` | `site`, `findings`, `latest`, `notes` (newest first) |
 | `doctor [site]` | `scanned_at`, `counts` (by severity), `findings` (each with `code`, `severity`, `fix`), `clean` (sites with nothing to report) |
@@ -59,8 +59,7 @@ named (asking for one by name fails: "this site belongs to another fleet").
 `taw-fleet fleets --json` lists the fleets. To read one, put its `args` before the command:
 
 ```sh
-taw-fleet --config ~/.config/taw-fleet/fleets/acme-studio.toml list --json
-taw-fleet --fleet acme-studio list --json      # the same, by name
+taw-fleet --fleet acme-studio list --json
 ```
 
 ## History
