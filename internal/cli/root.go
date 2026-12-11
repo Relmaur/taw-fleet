@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Relmaur/taw-fleet/internal/actions"
+	"github.com/Relmaur/taw-fleet/internal/agent"
 	"github.com/Relmaur/taw-fleet/internal/bugsmash"
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/doctor"
@@ -333,6 +334,20 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 			}
 			if claude, err := a.Claude(); err == nil {
 				deps.Chat, deps.ChatWrites = d.chatter(claude), chatWrites()
+				if a.Herdr != nil && a.Herdr.Inside() {
+					// Inside Herdr, > opens Claude Code in its own tab: in the
+					// fleet folder, or the theme's folder for a site.
+					deps.ChatTab = func(ctx context.Context, sc agent.Scope) (string, error) {
+						dir := sc.Path
+						if dir == "" {
+							dir = d.Paths.FleetDir
+							if err := os.MkdirAll(dir, 0o755); err != nil {
+								return "", err
+							}
+						}
+						return a.ChatTab(ctx, dir, sc.Site)
+					}
+				}
 				// The fleet folder stays current (after an upgrade, a settings change).
 				if f, _, err := d.writeFleet(info.Version); err == nil {
 					deps.FleetSkills = fleetSkills(f.Dir)

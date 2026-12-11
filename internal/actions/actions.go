@@ -17,6 +17,7 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/create"
 	"github.com/Relmaur/taw-fleet/internal/exec"
 	"github.com/Relmaur/taw-fleet/internal/handoff"
+	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/local"
 	"github.com/Relmaur/taw-fleet/internal/paths"
 	"github.com/Relmaur/taw-fleet/internal/site"
@@ -60,11 +61,16 @@ type Actions struct {
 	// CoreLatest asks GitHub for the newest taw-core, skipping the cache, for
 	// an update-all; nil = keep the scan's answer.
 	CoreLatest func(ctx context.Context) (string, error)
+
+	// Herdr opens terminals as Herdr tabs when taw-fleet runs inside Herdr;
+	// nil = always a new terminal window.
+	Herdr *herdr.Client
 }
 
 // New detects the installed apps and returns ready Actions.
 func New(p paths.Paths, r exec.Runner, cfg config.Config) *Actions {
-	return &Actions{Paths: p, Exec: r, Config: cfg, Tools: tools.Detect(p), Now: time.Now, open: tools.Opener{Exec: r}}
+	return &Actions{Paths: p, Exec: r, Config: cfg, Tools: tools.Detect(p), Now: time.Now, open: tools.Opener{Exec: r},
+		Herdr: &herdr.Client{Paths: p, Exec: r}}
 }
 
 // Do runs one shortcut on a theme and says what it did.
@@ -201,7 +207,8 @@ func (a *Actions) Launch(ctx context.Context, s site.Site, t site.Theme, p hando
 	base := fmt.Sprintf("%s-%s-%s", safeName(s.Slug), safeName(t.Dir), a.now().Format("20060102-150405"))
 	ls := LaunchScript{Title: p.Title, Dir: t.RealPath,
 		Prompt: filepath.Join(dir, base+".md"), Done: filepath.Join(dir, base+".done")}
-	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, base+".command"), beside)
+	tab := herdr.Tab{Name: "hand-off " + s.Slug, Kind: "handoff", Site: s.Slug}
+	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, base+".command"), beside, tab)
 	if err != nil {
 		return Launched{}, err
 	}
@@ -215,9 +222,21 @@ func (a *Actions) Launch(ctx context.Context, s site.Site, t site.Theme, p hando
 // launch writes the prompt and the script, and opens a terminal running
 // Claude Code with it, beside the dashboard when beside is its tty. It says
 // which terminal ran it and whether the windows were arranged.
-func (a *Actions) launch(ctx context.Context, ls LaunchScript, prompt, script, beside string) (used string, placed bool, err error) {
+func (a *Actions) launch(ctx context.Context, ls LaunchScript, prompt, script, beside string, tab herdr.Tab) (used string, placed bool, err error) {
 	if ls.Claude, err = a.Claude(); err != nil {
 		return "", false, err
+	}
+	if a.inHerdr() {
+		if err := os.MkdirAll(filepath.Dir(ls.Prompt), 0o700); err != nil {
+			return "", false, err
+		}
+		if err := os.WriteFile(ls.Prompt, []byte(prompt), 0o600); err != nil {
+			return "", false, err
+		}
+		_ = os.Remove(ls.Done)
+		if a.herdrTab(ctx, tab, ls.Dir, script, ls.String()) {
+			return HerdrTab, false, nil
+		}
 	}
 	term, fallback, err := a.scriptTerminal()
 	if err != nil {
@@ -245,6 +264,58 @@ func (a *Actions) launch(ctx context.Context, ls LaunchScript, prompt, script, b
 		return "", false, err
 	}
 	return used, placed, nil
+}
+
+// HerdrTab is where a terminal opened when it went to a Herdr tab.
+const HerdrTab = "a Herdr tab"
+
+// inHerdr reports whether taw-fleet runs inside Herdr (its environment
+// says so): terminals then try a Herdr tab first.
+func (a *Actions) inHerdr() bool { return a.Herdr != nil && a.Herdr.Inside() }
+
+// herdrTab writes script and runs it in a new Herdr tab in folder, labelled
+// with the fleet. False: Herdr didn't take it, so open a window as before.
+func (a *Actions) herdrTab(ctx context.Context, tab herdr.Tab, folder, script, body string) bool {
+	if err := os.MkdirAll(filepath.Dir(script), 0o700); err != nil {
+		return false
+	}
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		return false
+	}
+	tab.Folder, tab.Argv, tab.Fleet, tab.Focus = folder, []string{"/bin/sh", script}, a.Paths.Fleet.Name, true
+	_, err := a.Herdr.Open(ctx, tab)
+	return err == nil
+}
+
+// ErrNoHerdrTab means Herdr didn't open the tab (not inside Herdr, or it
+// didn't answer).
+var ErrNoHerdrTab = errors.New("no tab: Herdr didn't open one")
+
+// ChatTab opens Claude Code in its own Herdr tab, in folder: the fleet's
+// folder for the fleet, a theme's for site. Claude starts as `claude` from
+// PATH, so the account follows the folder.
+func (a *Actions) ChatTab(ctx context.Context, folder, site string) (string, error) {
+	claude, err := a.Claude()
+	if err != nil {
+		return "", err
+	}
+	if !a.inHerdr() {
+		return "", ErrNoHerdrTab
+	}
+	name := "chat"
+	if site != "" {
+		name += " " + site
+	}
+	body := "#!/bin/sh\n# taw-fleet: " + name + "\ncd " + shq(folder) + " || exit 1\n"
+	if filepath.IsAbs(claude) {
+		body += `command -v claude >/dev/null 2>&1 || PATH="$PATH":` + shq(filepath.Dir(claude)) + "\n"
+	}
+	body += "exec claude\n"
+	script := filepath.Join(a.handoffDir(), "chat-"+safeName(site)+"-"+a.now().Format("20060102-150405")+".command")
+	if !a.herdrTab(ctx, herdr.Tab{Name: name, Kind: "chat", Site: site}, folder, script, body) {
+		return "", ErrNoHerdrTab
+	}
+	return HerdrTab, nil
 }
 
 // Bounds is a window's {left, top, right, bottom} in screen points.
@@ -366,15 +437,18 @@ const closeOwnWindow = `tty=$(tty)` + "\n" +
 // (which must keep it from opening yet another window). It says which
 // terminal it used.
 func (a *Actions) Window(ctx context.Context, exe string, args []string) (string, error) {
+	dir := filepath.Join(a.Paths.CacheDir, "window")
+	script := filepath.Join(dir, "taw-fleet.command")
+	if a.inHerdr() && a.herdrTab(ctx, herdr.Tab{Name: "taw-fleet", Kind: "run"}, a.Paths.Home, script, WindowScript(exe, args, false)) {
+		return HerdrTab, nil
+	}
 	term, fallback, err := a.scriptTerminal()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(a.Paths.CacheDir, "window")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	script := filepath.Join(dir, "taw-fleet.command")
 	used := ranIn(term, fallback)
 	if err := os.WriteFile(script, []byte(WindowScript(exe, args, used == "Terminal")), 0o700); err != nil {
 		return "", err

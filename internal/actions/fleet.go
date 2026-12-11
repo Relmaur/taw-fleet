@@ -10,6 +10,7 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/composer"
 	"github.com/Relmaur/taw-fleet/internal/handoff"
+	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/site"
 )
 
@@ -109,7 +110,7 @@ func (a *Actions) LaunchFleet(ctx context.Context, plan FleetPlan, findings map[
 	p := handoff.Fleet(themes, plan.Skipped, FleetParallel, a.now())
 	ls := LaunchScript{Title: p.Title, Dir: dir, Args: args,
 		Prompt: filepath.Join(dir, "coordinator.md"), Done: filepath.Join(dir, "coordinator.done")}
-	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, "coordinator.command"), beside)
+	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, "coordinator.command"), beside, herdr.Tab{Name: "update all", Kind: "update"})
 	if err != nil {
 		return Launched{}, err
 	}

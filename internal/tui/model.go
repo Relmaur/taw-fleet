@@ -131,6 +131,10 @@ type Deps struct {
 	// Chat starts Claude Code for the chat (>), resuming a session when
 	// resume isn't "". nil = no chat (Claude Code isn't installed).
 	Chat func(ctx context.Context, sc agent.Scope, resume string) (*agent.Session, error)
+	// ChatTab, when set (inside Herdr), opens the chat as Claude Code in its
+	// own tab instead: in the fleet folder, or the theme's folder for a
+	// site. It says where.
+	ChatTab func(ctx context.Context, sc agent.Scope) (string, error)
 	// ChatWrites are taw-fleet's MCP write tools: called without their
 	// token they only return the question, so the chat lets them through.
 	ChatWrites map[string]bool
@@ -200,9 +204,11 @@ func ecosystemSite(s site.Site) bool {
 type Model struct {
 	deps Deps
 	ctx  context.Context
-	keys keyMap
-	pal  style.Palette
-	dark bool
+	// noChatTab: Herdr didn't open a chat tab once; the chat stays here.
+	noChatTab bool
+	keys      keyMap
+	pal       style.Palette
+	dark      bool
 
 	width, height int
 	now           time.Time
@@ -669,6 +675,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case mergeDoneMsg:
 		model, cmd := m.onMergeDone(msg)
 		return model, tea.Batch(cmd, model.(Model).loadNotes()) // the merge noted itself
+
+	case chatTabMissedMsg:
+		m.noChatTab = true
+		return m.openChat()
 
 	case chatStartedMsg:
 		return m.onChatStarted(msg)

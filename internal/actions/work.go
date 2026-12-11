@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/local"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/tools"
@@ -88,7 +89,7 @@ func (a *Actions) WorkTask(s site.Site, t site.Theme, op SiteOp) (Task, error) {
 			case devErr != nil:
 				notes = append(notes, "Vite: "+devErr.Error())
 			default:
-				used, err := a.startVite(ctx, t, dev)
+				used, err := a.startVite(ctx, s, t, dev)
 				if err != nil {
 					notes = append(notes, "Vite: "+err.Error())
 					break
@@ -162,10 +163,17 @@ func (a *Actions) StopWorkTask(s site.Site, t site.Theme, op SiteOp) (Task, erro
 
 // startVite opens a terminal window running the theme's dev server and
 // says which terminal it used.
-func (a *Actions) startVite(ctx context.Context, t site.Theme, dev vite.Dev) (string, error) {
+func (a *Actions) startVite(ctx context.Context, s site.Site, t site.Theme, dev vite.Dev) (string, error) {
 	bin, err := a.Paths.LookPath(dev.Manager)
 	if err != nil {
 		return "", fmt.Errorf("%s isn't on your PATH", dev.Manager)
+	}
+	if a.inHerdr() {
+		script := filepath.Join(a.Paths.CacheDir, "work", safeName(t.Dir)+"-vite.command")
+		body := ViteScript(t.RealPath, "Vite · "+t.Dir, filepath.Dir(bin), dev.Commands(), false)
+		if a.herdrTab(ctx, herdr.Tab{Name: "vite " + s.Slug, Kind: "work", Site: s.Slug}, t.RealPath, script, body) {
+			return HerdrTab, nil
+		}
 	}
 	term, fallback, err := a.scriptTerminal()
 	if err != nil {

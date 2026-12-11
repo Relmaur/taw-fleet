@@ -767,6 +767,16 @@ works on the same fleet, and notifications name it. Claude Code always starts as
 `PATH`, in the theme's folder or the fleet's folder, so an account switcher on `PATH` can pick the
 account by folder; taw-fleet never picks one.
 
+## Inside Herdr
+
+When taw-fleet runs in a [Herdr](https://herdr.app) terminal (`HERDR_ENV=1` or `HC_TERMINAL_ID` set)
+and `herdr-app status` answers, whatever it opens becomes a **tab in the same Herdr space** instead
+of a new terminal window: the chat (`>`, Claude Code in the fleet folder or the theme's folder),
+hand-offs and site skills (`hand-off acme`, `comments acme`), the update-all run (`update all`),
+`work`'s Vite (`vite acme`) and a new dashboard (`taw-fleet`). Each tab's terminal is labelled
+`role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update, work, run). When Herdr
+doesn't answer, the window opens as before. Outside Herdr nothing changes.
+
 ## AI apps (MCP)
 
 `taw-fleet mcp` serves taw-fleet over the [Model Context Protocol](https://modelcontextprotocol.io), so
