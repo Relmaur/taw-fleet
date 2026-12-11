@@ -1,0 +1,166 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/Relmaur/taw-fleet/internal/herdr"
+	"github.com/Relmaur/taw-fleet/internal/paths"
+)
+
+func TestHerdrInstall(t *testing.T) {
+	p := fixture(t)
+	app := filepath.Join(p.Home, ".config", "herdr-app")
+	// Herdr's own files and another mod stay as they are.
+	write(t, filepath.Join(app, "mods", "files", "main.js"), "// someone else's\n")
+	write(t, filepath.Join(app, "settings.json"), "{}\n")
+
+	out, err := run(t, p, "herdr", "install", "--where")
+	if err != nil || strings.TrimSpace(out) != filepath.Join(app, "mods", "taw-fleet") {
+		t.Fatalf("--where: %q %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(app, "mods", "taw-fleet")); !os.IsNotExist(err) {
+		t.Fatal("--where must change nothing")
+	}
+
+	if out, err = run(t, p, "herdr", "install"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Installed the TAW Fleet mod") {
+		t.Errorf("out = %q", out)
+	}
+	dir := filepath.Join(app, "mods", "taw-fleet")
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, " ") != "install.json main.js mod.json" {
+		t.Errorf("files = %v (no temporary file may stay)", names)
+	}
+	for _, name := range []string{"main.js", "mod.json"} {
+		got, _ := os.ReadFile(filepath.Join(dir, name))
+		want, _ := herdr.ModFile(name)
+		if string(got) != string(want) {
+			t.Errorf("%s differs from the shipped one", name)
+		}
+	}
+	var info struct {
+		Exe     string `json:"exe"`
+		Version string `json:"version"`
+		Schema  int    `json:"schema"`
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "install.json"))
+	if err := json.Unmarshal(data, &info); err != nil || info.Exe == "" || info.Version != "1.2.3" || info.Schema != Schema {
+		t.Errorf("install.json = %s (%v)", data, err)
+	}
+	// --exe names a build being tried; it must be a program.
+	tried := filepath.Join(p.Home, "build", "taw-fleet")
+	write(t, tried, "#!/bin/sh\n")
+	if err := os.Chmod(tried, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, p, "herdr", "install", "--exe", tried); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(filepath.Join(dir, "install.json"))
+	if err := json.Unmarshal(data, &info); err != nil || info.Exe != tried {
+		t.Errorf("--exe: install.json = %s", data)
+	}
+	if _, err := run(t, p, "herdr", "install", "--exe", filepath.Join(p.Home, "nope")); err == nil {
+		t.Error("--exe must name a program")
+	}
+	if b, _ := os.ReadFile(filepath.Join(app, "mods", "files", "main.js")); string(b) != "// someone else's\n" {
+		t.Error("another mod changed")
+	}
+	if b, _ := os.ReadFile(filepath.Join(app, "settings.json")); string(b) != "{}\n" {
+		t.Error("Herdr's settings changed")
+	}
+}
+
+func TestHerdrInstallAppHome(t *testing.T) {
+	home := t.TempDir()
+	p := paths.ForHome(home, func(k string) string {
+		if k == "HERDR_APP_HOME" {
+			return "~/elsewhere"
+		}
+		return ""
+	})
+	if got := herdr.ModDir(p); got != filepath.Join(home, "elsewhere", "mods", "taw-fleet") {
+		t.Errorf("mod dir = %s", got)
+	}
+}
+
+// TestModContract: what the mod promises (taw-fleet-herdr spec, part C).
+func TestModContract(t *testing.T) {
+	if herdr.ModSchema != Schema {
+		t.Fatalf("the mod reads schema %d, taw-fleet prints %d", herdr.ModSchema, Schema)
+	}
+	js, err := herdr.ModFile("main.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(js)
+	if m := regexp.MustCompile(`const SCHEMA = (\d+);`).FindStringSubmatch(src); m == nil || m[1] != "1" {
+		t.Errorf("main.js SCHEMA = %v", m)
+	}
+	// Every taw-fleet it runs is a --json read with the fleet's args.
+	for _, call := range regexp.MustCompile(`tf\(this\.exe, \[([^\]]*)\]`).FindAllStringSubmatch(src, -1) {
+		if !strings.Contains(call[1], `"--json"`) {
+			t.Errorf("a read without --json: %s", call[0])
+		}
+		if !strings.Contains(call[1], "args") && !strings.HasPrefix(call[1], `"fleets"`) {
+			t.Errorf("a read without the fleet's args: %s", call[0])
+		}
+	}
+	// Colors from theme() only; timers through cx; never role=fleet alone.
+	for _, bad := range []*regexp.Regexp{
+		regexp.MustCompile(`["'` + "`" + `]#[0-9a-fA-F]{3,8}["'` + "`" + `]`),
+		regexp.MustCompile(`rgba?\(`),
+		regexp.MustCompile(`setTimeout|setInterval`),
+		regexp.MustCompile(`role=fleet["'` + "`" + `]`),
+	} {
+		if loc := bad.FindString(src); loc != "" {
+			t.Errorf("main.js has %q", loc)
+		}
+	}
+	if !strings.Contains(src, `"role=fleet-chat"`) {
+		t.Error("Claude's tab must be labelled role=fleet-chat")
+	}
+
+	raw, err := herdr.ModFile("mod.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mod struct {
+		Place   string `json:"place"`
+		Palette []struct {
+			Title   string         `json:"title"`
+			Command string         `json:"command"`
+			Args    map[string]any `json:"args"`
+			Group   string         `json:"group"`
+		} `json:"palette"`
+	}
+	if err := json.Unmarshal(raw, &mod); err != nil {
+		t.Fatal(err)
+	}
+	if mod.Place != "none" || len(mod.Palette) == 0 {
+		t.Errorf("mod.json = %s", raw)
+	}
+	for _, e := range mod.Palette {
+		if e.Group != "TAW Fleet" {
+			t.Errorf("%s: group %q", e.Title, e.Group)
+		}
+		if cmd, ok := strings.CutPrefix(e.Command, "taw-fleet."); ok {
+			if !strings.Contains(src, `c === "`+cmd+`"`) {
+				t.Errorf("%s: main.js doesn't listen for %q", e.Title, cmd)
+			}
+		} else if e.Command != "tab.new" || e.Args["mod"] != "taw-fleet" {
+			t.Errorf("%s: %s %v", e.Title, e.Command, e.Args)
+		}
+	}
+}

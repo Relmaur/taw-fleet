@@ -789,6 +789,30 @@ hand-offs and site skills (`hand-off acme`, `comments acme`), the update-all run
 `role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update, work, run). When Herdr
 doesn't answer, the window opens as before. Outside Herdr nothing changes.
 
+### The dashboard as a Herdr mod
+
+taw-fleet ships its dashboard as a Herdr mod too, and installs it:
+
+```sh
+taw-fleet herdr install           # into Herdr's mods folder (taw-fleet herdr install --where says which)
+```
+
+Then open it from Herdr's command palette (**TAW Fleet**, group TAW Fleet), or place it in a layout:
+it works as a whole tab and as a narrow block (280–480 px, where each site is a card). It shows every
+fleet on this Mac, each in its own section: the sites and their themes, taw/core (▲ when behind), the
+production site (LIVE), open client comments (FB), git, the findings, and the selected site's details
+and notes. Keys when it has the keyboard: ↑/↓ (or j/k), enter for details, **c** Claude Code here (a
+new tab in the theme's folder), **e** the editor, **g** the repository, **o** the site, **r** refresh.
+
+It reads only taw-fleet's `--json` (schema 1, see `docs/json-contract.md`), running taw-fleet with
+each fleet's own `args`, so one fleet's settings never reach another's commands. Every few minutes it
+reads taw-fleet's caches; **r** (or ↻, or the palette's *Refresh TAW Fleet*) asks GitHub, production
+and BugSmash again. Colors come from your Herdr theme. Run `taw-fleet herdr install` again after
+upgrading taw-fleet; a mod that meets a newer schema says so instead of guessing.
+
+Today it reads and opens things. Actions (update, publish, merge…) and watch alerts come next; until
+then, and after, the terminal dashboard keeps working as it always has.
+
 ## AI apps (MCP)
 
 `taw-fleet mcp` serves taw-fleet over the [Model Context Protocol](https://modelcontextprotocol.io), so

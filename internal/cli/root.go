@@ -362,7 +362,7 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 	root.Flags().BoolVar(&g.atLogin, "at-login", false, "")
 	_ = root.Flags().MarkHidden("at-login")
 	root.Flags().StringVar(&g.site, "site", "", "open the dashboard on this site, its details showing")
-	root.PersistentFlags().BoolVar(&g.offline, "offline", false, "don't ask GitHub for the newest versions (use the cache)")
+	root.PersistentFlags().BoolVar(&g.offline, "offline", false, "use the cache: don't ask GitHub for the newest versions, nor production (live) or BugSmash (comments)")
 	addFleetFlags(root)
 	root.SetOut(d.Out)
 	root.SetErr(d.Err)
@@ -370,7 +370,7 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 		newOpenCmd(d, g), newHandoffCmd(d, g), newConfigCmd(d),
 		newSiteOpCmd(d, g, local.Start), newSiteOpCmd(d, g, local.Stop), newSiteOpCmd(d, g, local.Restart), newUnstickCmd(d, g), newWPRemoteCmd(d, g),
 		newWPCmd(d, g), newSyncCmd(d, g), newUpdateCmd(d, g), newInspectCmd(d, g),
-		newSelfUpdateCmd(info, d), newCreateCmd(d), newLiveCmd(d, g), newWorkCmd(d, g), newPRsCmd(d, g), newMergeCmd(d, g), newPullCmd(d, g), newRefreshCmd(d, g), newCommentsCmd(d, g), newBranchCmd(d, g), newMCPCmd(info, d), newWatchCmd(d, g), newRestoreCmd(d, g), newReportCmd(d, g), newChatCmd(d, g), newInitCmd(info, d), newReadyCmd(d, g), newRepoCmd(d, g), newDeployCmd(d, g), newLaunchReportCmd(d, g), newPublishCmd(d, g), newFleetsCmd(d))
+		newSelfUpdateCmd(info, d), newCreateCmd(d), newLiveCmd(d, g), newWorkCmd(d, g), newPRsCmd(d, g), newMergeCmd(d, g), newPullCmd(d, g), newRefreshCmd(d, g), newCommentsCmd(d, g), newBranchCmd(d, g), newMCPCmd(info, d), newWatchCmd(d, g), newRestoreCmd(d, g), newReportCmd(d, g), newChatCmd(d, g), newInitCmd(info, d), newReadyCmd(d, g), newRepoCmd(d, g), newDeployCmd(d, g), newLaunchReportCmd(d, g), newPublishCmd(d, g), newFleetsCmd(d), newHerdrCmd(info, d))
 	return root
 }
 

@@ -1,0 +1,93 @@
+package herdr
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Relmaur/taw-fleet/internal/paths"
+)
+
+// The dashboard as a Herdr mod: mod/ ships inside taw-fleet and `taw-fleet
+// herdr install` copies it into Herdr's mods folder. It reads only
+// taw-fleet's --json (schema 1).
+//
+//go:embed mod/main.js mod/mod.json
+var modFiles embed.FS
+
+// ModName is the mod's folder name in Herdr, and the prefix of its commands
+// (taw-fleet.refresh).
+const ModName = "taw-fleet"
+
+// ModSchema is the --json schema the mod reads (cli.Schema).
+const ModSchema = 1
+
+// AppHome is Herdr's own folder: $HERDR_APP_HOME, else ~/.config/herdr-app.
+func AppHome(p paths.Paths) string {
+	if h := p.Getenv("HERDR_APP_HOME"); h != "" {
+		return p.Expand(h)
+	}
+	return filepath.Join(p.Home, ".config", "herdr-app")
+}
+
+// ModDir is where the mod is installed.
+func ModDir(p paths.Paths) string { return filepath.Join(AppHome(p), "mods", ModName) }
+
+// Installed says what Install wrote.
+type Installed struct {
+	Dir   string
+	Files []string
+}
+
+// Install writes the mod's files and install.json (which taw-fleet the mod
+// runs: exe, a path that survives upgrades) into ModDir. Each file is
+// written beside its place as a hidden file and renamed over it, so Herdr,
+// which reloads a mod when a file of it changes, never loads half a file.
+// Nothing else in Herdr's folder is touched.
+func Install(p paths.Paths, exe, version string) (Installed, error) {
+	dir := ModDir(p)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Installed{}, err
+	}
+	out := Installed{Dir: dir}
+	write := func(name string, data []byte) error {
+		tmp := filepath.Join(dir, "."+name+".tmp")
+		if err := os.WriteFile(tmp, data, 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+		out.Files = append(out.Files, name)
+		return nil
+	}
+	for _, name := range []string{"mod.json", "main.js"} {
+		data, err := modFiles.ReadFile("mod/" + name)
+		if err != nil {
+			return out, err
+		}
+		if err := write(name, data); err != nil {
+			return out, err
+		}
+	}
+	info, err := json.MarshalIndent(map[string]any{"exe": exe, "version": version, "schema": ModSchema}, "", "  ")
+	if err != nil {
+		return out, err
+	}
+	if err := write("install.json", append(info, '\n')); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// ModFile is one of the mod's shipped files, for tests and `herdr show`.
+func ModFile(name string) ([]byte, error) {
+	if strings.Contains(name, "/") {
+		return nil, fmt.Errorf("no mod file %q", name)
+	}
+	return modFiles.ReadFile("mod/" + name)
+}

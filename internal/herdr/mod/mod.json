@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "TAW Fleet",
+  "focusable": true,
+  "palette": [
+    { "title": "TAW Fleet", "command": "tab.new", "args": { "mod": "taw-fleet", "name": "TAW Fleet" }, "words": "taw-fleet sites wordpress dashboard", "group": "TAW Fleet" },
+    { "title": "Refresh TAW Fleet", "command": "taw-fleet.refresh", "words": "taw-fleet scan reload sites", "group": "TAW Fleet" }
+  ]
+}

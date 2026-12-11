@@ -105,7 +105,7 @@ func newLiveCmd(d Deps, g *globals) *cobra.Command {
 				return err
 			}
 			pr.Logs = logs
-			results := pr.ProbeAll(cmd.Context(), targets, true)
+			results := pr.ProbeAll(cmd.Context(), targets, !g.offline)
 			if asJSON {
 				return d.writeJSONAs(cmd.OutOrStdout(), "production", results)
 			}
