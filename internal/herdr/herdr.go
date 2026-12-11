@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -81,11 +82,16 @@ func (c Client) Running(ctx context.Context) bool {
 	return err == nil && res.Code == 0
 }
 
-// ShowSite opens the TAW Fleet mod in a new Herdr tab on a site (props
-// fleet, site, and space: the fleet's herdr_space, by name), then brings
-// Herdr to the front. The mod does the rest: it hands the site to a
-// dashboard tab already open, or moves to the fleet's space. ErrNotHere: the
-// mod isn't installed, or Herdr didn't answer.
+// RouterPrefix starts the name of the mod's router tab: a short-lived tab
+// that finds the one dashboard tab (main.js ROUTER, routeTo).
+const RouterPrefix = "TAW Fleet ·"
+
+// ShowSite shows a site in Herdr's one TAW Fleet tab, then brings Herdr to
+// the front. Outside Herdr, taw-fleet can't see its tabs, so it opens the
+// mod's router tab (a unique name, props route/tab/fleet/site/space: the
+// fleet's herdr_space, by name): the router hands the site to the dashboard
+// tab already open and closes, or becomes the dashboard in the fleet's
+// space. ErrNotHere: the mod isn't installed, or Herdr didn't answer.
 func (c Client) ShowSite(ctx context.Context, fleet, site, space string) error {
 	if _, err := os.Stat(filepath.Join(ModDir(c.Paths), "install.json")); err != nil {
 		return fmt.Errorf("%w: the TAW Fleet mod isn't installed", ErrNotHere)
@@ -94,11 +100,9 @@ func (c Client) ShowSite(ctx context.Context, fleet, site, space string) error {
 	if !ok {
 		return ErrNotHere
 	}
-	props := map[string]any{"fleet": fleet, "site": site}
-	if space != "" {
-		props["space"] = space
-	}
-	body, err := json.Marshal(map[string]any{"mod": ModName, "name": "TAW Fleet", "props": props})
+	name := RouterPrefix + "mac-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	props := map[string]any{"route": true, "tab": name, "fleet": fleet, "site": site, "space": space}
+	body, err := json.Marshal(map[string]any{"mod": ModName, "name": name, "props": props})
 	if err != nil {
 		return err
 	}

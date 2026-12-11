@@ -21,7 +21,7 @@
 // starting later, or Herdr after a restart, doesn't tell it again.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces, openOverlay, readTextFile, appHome, home, settings, window, shared, setShared, watchFolder, focused, panes } from "herdr";
+import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces, openOverlay, readTextFile, appHome, home, settings, window, shared, setShared, watchFolder, focused, panes, props } from "herdr";
 
 const SCHEMA = 1;                 // the taw-fleet --json contract this mod reads
 const REFRESH_MS = 5 * 60 * 1000; // a scan reads every theme's git: gently
@@ -54,6 +54,42 @@ const SHOW = "taw-fleet.show";
 // ICON is on every toast this mod posts (Herdr draws it in place of the dot).
 const ICON = "mods/taw-fleet/icon.svg";
 const toast = (n) => notify({ icon: ICON, ...n });
+// ROUTER starts a router tab's name: a short-lived tab that finds the one
+// dashboard tab (routeTo). Its full name is unique, so it can find itself.
+const ROUTER = "TAW Fleet ·";
+
+// dashboardTabs are the tabs holding a TAW Fleet pane, in Herdr's order
+// (spaces, then tabs): alone when nothing else is in the tab.
+function dashboardTabs() {
+  const all = panes();
+  const out = [];
+  for (const s of spaces()) {
+    for (const t of s.tabs ?? []) {
+      const inTab = all.filter((p) => p.tab === t.id);
+      const mine = inTab.find((p) => p.mod === "taw-fleet");
+      if (mine) out.push({ tab: t.id, name: t.name, pane: mine.pane, alone: inTab.length === 1, space: s.id, spaceName: s.name, spaceActive: s.active, spaceTabs: (s.tabs ?? []).length });
+    }
+  }
+  return out;
+}
+
+// bringForward shows a dashboard tab and gives it the keyboard.
+function bringForward(d) {
+  if (!d.spaceActive) run("space.select", { id: d.space });
+  run("tab.select", { id: d.tab });
+  run("pane.focus", { pane: d.pane });
+}
+
+// loginShell is the user's login shell (fish reads "$@" differently: zsh).
+async function loginShell() {
+  const r = await exec("/usr/bin/dscl", [".", "-read", home(), "UserShell"], { timeout: 5000 }).catch(() => null);
+  const sh = (r?.stdout ?? "").match(/UserShell:\s*(\/\S+)/)?.[1] ?? "";
+  return sh && !/\/fish$/.test(sh) ? sh : "/bin/zsh";
+}
+
+// inShell runs argv in the user's shell, as Herdr runs a tab's program: the
+// shell stays when the program ends, so its output does too.
+const inShell = (shell, argv) => [shell, "-lic", '"$@"; exec "$0" -li', shell, ...argv];
 
 // ---- reading taw-fleet --------------------------------------------------
 
@@ -255,7 +291,12 @@ export default class TawFleet extends View {
     this.copy = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}${++copies}`; // this copy: confirm tokens, the alerts' leader
     // A tab opened on a site (a toast's click, a Mac notification's): props
     // {fleet, site, theme, space?} (space: the fleet's herdr_space, by name).
-    this.goto = given?.site ? { fleet: String(given.fleet ?? ""), site: String(given.site), theme: String(given.theme ?? ""), space: String(given.space ?? ""), stay: Boolean(given.stay) } : null;
+    const p = (checking() ? null : props()) ?? given ?? {};
+    this.goto = p.site ? { fleet: String(p.fleet ?? ""), site: String(p.site), theme: String(p.theme ?? "") } : null;
+    // A router tab: props {route: true, tab: the tab's own (unique) name,
+    // space?: the fleet's herdr_space}. See routeTo.
+    this.route = p.route && p.tab ? { tab: String(p.tab), space: String(p.space ?? "") } : null;
+    this.routes = 0;
     this.watching = new Map(); // folder → its FolderWatch, while leading
     this.splits = [];      // terminals of the splits this copy opened below it
     this.asked = 0;
@@ -287,17 +328,10 @@ export default class TawFleet extends View {
       this.exe = await installed();
       this.load(cx, false);
     });
-    if (this.goto && !this.goto.stay) {
-      // Opened on a site: give it to a dashboard already open, or move to
-      // the fleet's space. Herdr focuses the new tab right after making it.
-      cx.spawn(async (cx) => {
-        for (let i = 0; i < 10; i++) {
-          await cx.sleep(100);
-          const me = this.ownTab();
-          if (me) { this.handOver(me); return; }
-        }
-      });
-    }
+    cx.spawn(async () => { this.shell = await loginShell(); });
+    // Opened to find the dashboard (the palette, a toast's click, a Mac
+    // notification's): there is only ever one dashboard tab.
+    if (this.route) cx.spawn(async (cx) => this.routeTo(cx));
     cx.timer.every(REFRESH_MS, (cx) => {
       if (window()?.visible === false) { this.stale = true; return; }
       this.load(cx, false);
@@ -420,55 +454,69 @@ export default class TawFleet extends View {
     return p?.mod === "taw-fleet" ? p : null;
   }
 
-  // ownTab is this copy's pane when it's alone in its tab: a tab that only
-  // shows the dashboard, safe to close.
-  ownTab() {
-    const p = this.ownPane();
-    return p && panes().filter((x) => x.tab === p.tab).length === 1 ? p : null;
-  }
-
-  // handOver: a tab opened on a site gives it to a dashboard tab already open
-  // (the SHOW record, then that tab comes forward) and closes, or moves to
-  // the fleet's Herdr space. It never closes the last tab of a space.
-  handOver(me) {
+  // routeTo is a router tab's whole job: there is only ever one dashboard
+  // tab. The tab finds itself by the unique name it was opened with (not by
+  // the keyboard, which a new tab may not have yet). With a dashboard tab
+  // open, it hands the site over (the SHOW record), brings that tab forward
+  // and closes. With none, it becomes the dashboard: named "TAW Fleet", in the
+  // fleet's Herdr space (it moves there when it opened elsewhere). It never
+  // closes the last tab of a space.
+  async routeTo(cx) {
+    let mine = null;
+    for (let i = 0; i < 20 && !mine; i++) {
+      mine = dashboardTabs().find((d) => d.name === this.route.tab) ?? null;
+      if (!mine) await cx.sleep(50);
+    }
+    if (!mine) return; // not found: it stays, as a dashboard
     const g = this.goto;
-    const all = spaces();
-    const spaceOf = (tab) => all.find((s) => (s.tabs ?? []).some((t) => t.id === tab));
-    const mine = spaceOf(me.tab);
-    if ((mine?.tabs?.length ?? 0) < 2) return;
-    const want = g.space ? all.find((s) => s.name === g.space) : null;
-    const others = panes().filter((p) => p.mod === "taw-fleet" && p.tab !== me.tab);
-    if (others.length) {
-      const target = others.find((p) => want && spaceOf(p.tab)?.id === want.id) ?? others[0];
+    if (g) {
       this.shownAt = Date.now();
       setShared(SHOW, { fleet: g.fleet, site: g.site, theme: g.theme, at: this.shownAt });
-      const there = spaceOf(target.tab);
-      if (there && there.id !== mine?.id) run("space.select", { id: there.id });
-      run("tab.select", { id: target.tab });
-      run("pane.focus", { pane: target.pane });
+    }
+    let wantName = this.route.space;
+    const others = dashboardTabs().filter((d) => d.tab !== mine.tab && !d.name.startsWith(ROUTER));
+    if (others.length) {
+      const target = others.find((d) => d.spaceName === wantName) ?? others[0]; // else the first, in Herdr's order
+      bringForward(target);
       run("taw-fleet.show");
-      run("tab.close", { id: me.tab });
+      if (mine.spaceTabs > 1) run("tab.close", { id: mine.tab });
       return;
     }
-    if (want && mine && want.id !== mine.id) {
-      run("tab.new", { mod: "taw-fleet", name: "TAW Fleet", space: want.id, props: { fleet: g.fleet, site: g.site, theme: g.theme, stay: true } });
-      run("tab.close", { id: me.tab });
+    if (!wantName) {
+      // The palette's: the current fleet's space, once taw-fleet says it.
+      for (let i = 0; i < 100 && !this.exe; i++) await cx.sleep(50);
+      wantName = this.exe ? (await quiet(tf(this.exe, ["fleets", "--json"], 30000), {})).fleets?.find((x) => x.current)?.herdr_space ?? "" : "";
     }
+    const want = wantName ? spaces().find((s) => s.name === wantName) : null;
+    if (want && want.id !== mine.space && mine.spaceTabs > 1) {
+      run("tab.new", { mod: "taw-fleet", name: "TAW Fleet", space: want.id, props: { ...(g ?? {}), stay: true } });
+      run("tab.close", { id: mine.tab });
+      return;
+    }
+    run("tab.rename", { id: mine.tab, name: "TAW Fleet" });
+    bringForward(mine);
   }
 
   // ---- watch alerts, as toasts ----
 
   // alerts runs on every copy's tick; only the leader (the first copy to find
   // no fresh leader) reads each fleet's watch and toasts what's new.
+  // A copy that takes the lead only claims it on that tick and toasts from
+  // the next one, if it still leads: a leader that was only late (the desk
+  // after a restart) beats again in between and keeps it, and nothing is
+  // told twice.
   alerts(cx) {
     if (!this.exe || this.alerting || !this.fleets.length) return;
     const s = /** @type {any} */ (shared(ALERTS)) ?? {};
     const now = Date.now();
-    if (s.lead && s.lead !== this.copy && now - (s.beat ?? 0) < LEAD_STALE) {
+    const beat = s.beat > 0 && s.beat < 1e12 ? s.beat * 1000 : s.beat ?? 0; // seconds, from a writer that used them
+    if (s.lead && s.lead !== this.copy && now - beat < LEAD_STALE) {
       this.stopWatching();
       return;
     }
+    const claimed = s.lead !== this.copy;
     setShared(ALERTS, { ...s, lead: this.copy, beat: now });
+    if (claimed) return;
     this.alerting = true;
     cx.spawn(async (cx) => {
       try {
@@ -492,6 +540,7 @@ export default class TawFleet extends View {
     const events = st.recent ?? [];
     const newest = events.reduce((m, e) => Math.max(m, when(e.at)), 0);
     const all = /** @type {any} */ (shared(ALERTS)) ?? {};
+    if (all.lead !== this.copy) return; // another took the lead while this one read
     const seen = all.seen?.[f.key];
     if (seen === undefined || newest > seen) {
       setShared(ALERTS, { ...all, seen: { ...all.seen, [f.key]: Math.max(newest, seen ?? 0) || Date.now() } });
@@ -511,12 +560,14 @@ export default class TawFleet extends View {
     }
   }
 
-  // dashboardAction opens the dashboard in a new tab (in the fleet's Herdr
-  // space), on the site when there is one.
+  // dashboardAction is a toast's click: a router tab (routeTo) that shows
+  // the site in the one dashboard tab, opening it in the fleet's space when
+  // none is open. A toast's action is a single command, and a mod command
+  // reaches only a copy on screen, so the router is a tab of its own.
   dashboardAction(f, site, themeDir = "") {
+    const name = `${ROUTER}${this.copy}-${++this.routes}`;
     /** @type {any} */
-    const args = { mod: "taw-fleet", name: "TAW Fleet" };
-    if (site) args.props = { fleet: f.key, site, theme: themeDir };
+    const args = { mod: "taw-fleet", name, props: { route: true, tab: name, fleet: f.key, site, theme: themeDir, space: f.info.herdr_space ?? "" } };
     const space = this.spaceFor(f);
     if (space) args.space = space;
     return { name: "tab.new", args };
@@ -605,7 +656,7 @@ export default class TawFleet extends View {
         await cx.sleep(200);
         const fresh = terminals().filter((t) => !before.has(t.address) && t.state === "live");
         let mine = fresh;
-        if (mine.length > 1 && argv) mine = fresh.filter((t) => JSON.stringify(t.argv) === JSON.stringify(argv));
+        if (mine.length > 1 && argv) mine = fresh.filter((t) => JSON.stringify((t.argv ?? []).slice(-argv.length)) === JSON.stringify(argv));
         if (mine.length > 1) mine = fresh.filter((t) => t.cwd === folder);
         if (mine.length === 1) {
           found?.(mine[0].address);
@@ -630,8 +681,11 @@ export default class TawFleet extends View {
     const before = new Set(terminals().map((t) => t.address));
     const at = busy.at(-1);
     run("pane.focus", { pane: at ? at.pane : me.pane });
-    run("terminal.open", { argv, folder: folder || home(), place: at ? "right" : "down", name });
-    this.labelNew(before, { fleet, site, kind, argv, folder: folder || home() }, (t) => this.splits.push(t), cx);
+    // terminal.open runs argv bare (the pane would end with it): in the
+    // user's shell, as a tab's program runs, it keeps its output and a shell.
+    const wrapped = inShell(this.shell ?? "/bin/zsh", argv);
+    run("terminal.open", { argv: wrapped, folder: folder || home(), place: at ? "right" : "down", name });
+    this.labelNew(before, { fleet, site, kind, argv: wrapped, folder: folder || home() }, (t) => this.splits.push(t), cx);
   }
 
   // cliTab runs taw-fleet on the row's fleet in the theme's folder (the

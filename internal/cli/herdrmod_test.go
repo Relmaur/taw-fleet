@@ -138,9 +138,32 @@ func TestModContract(t *testing.T) {
 	// What the desk relies on (docs/json-contract.md, "Shared with the desk"):
 	// the shared records' names, the show command, the icon every toast has.
 	for _, want := range []string{`const ALERTS = "taw-fleet.alerts";`, `const SHOW = "taw-fleet.show";`, `c === "show"`,
-		`const ICON = "mods/` + herdr.ModName + `/icon.svg";`, `notify({ icon: ICON, ...n })`} {
+		`const ICON = "mods/` + herdr.ModName + `/icon.svg";`, `notify({ icon: ICON, ...n })`,
+		`const ROUTER = "` + herdr.RouterPrefix + `";`} {
 		if !strings.Contains(src, want) {
 			t.Errorf("main.js lost %s", want)
+		}
+	}
+	// The palette's TAW Fleet opens a router tab: one dashboard tab, ever.
+	mj, err := herdr.ModFile("mod.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routerMod struct {
+		Palette []struct {
+			Title string `json:"title"`
+			Args  struct {
+				Name  string         `json:"name"`
+				Props map[string]any `json:"props"`
+			} `json:"args"`
+		} `json:"palette"`
+	}
+	if err := json.Unmarshal(mj, &routerMod); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range routerMod.Palette {
+		if e.Title == "TAW Fleet" && (!strings.HasPrefix(e.Args.Name, herdr.RouterPrefix) || e.Args.Props["route"] != true || e.Args.Props["tab"] != e.Args.Name) {
+			t.Errorf("the palette's TAW Fleet isn't a router tab: %+v", e.Args)
 		}
 	}
 	if regexp.MustCompile(`[^.\w]notify\(\{`).MatchString(strings.Replace(src, `notify({ icon: ICON, ...n })`, "", 1)) {

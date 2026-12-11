@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Relmaur/taw-fleet/internal/exec"
@@ -46,14 +47,16 @@ func TestShowSite(t *testing.T) {
 		t.Fatalf("tab.new: %+v", do)
 	}
 	var req struct {
-		Mod   string            `json:"mod"`
-		Name  string            `json:"name"`
-		Props map[string]string `json:"props"`
+		Mod   string         `json:"mod"`
+		Name  string         `json:"name"`
+		Props map[string]any `json:"props"`
 	}
 	if err := json.Unmarshal([]byte(do.Args[2]), &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.Mod != ModName || req.Props["fleet"] != "default" || req.Props["site"] != "acme" || req.Props["space"] != "🌑 Personal" {
+	// A router tab: a unique name it finds itself by, and the site.
+	if req.Mod != ModName || !strings.HasPrefix(req.Name, RouterPrefix) || req.Props["route"] != true || req.Props["tab"] != req.Name ||
+		req.Props["fleet"] != "default" || req.Props["site"] != "acme" || req.Props["space"] != "🌑 Personal" {
 		t.Errorf("tab.new %s", do.Args[2])
 	}
 	if open == nil || open.Args[1] != "Herdr" {

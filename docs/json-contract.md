@@ -74,7 +74,7 @@ change is announced first and noted in the History.
 | Field | Meaning |
 |---|---|
 | `lead` | who posts the toasts: a mod copy's id, or another name (the desk uses `"desk"`); `null` = nobody |
-| `beat` | when the leader last checked (ms since the epoch). A mod copy takes over when it's older than 3 minutes; a copy that closes as leader sets `lead: null, beat: 0` |
+| `beat` | when the leader last checked (ms since the epoch; a value in seconds is read as such). A mod copy takes over when it's older than 3 minutes, and only claims on that check: it toasts from its next one, if the lead is still its own. A copy that closes as leader sets `lead: null, beat: 0` |
 | `seen` | by fleet key (`"default"` for the default fleet, else its name): the newest alert's `at` already told (ms). The first read of a fleet only sets it |
 
 Toasts follow the same rules wherever they're posted: an alert newer than `seen` and at most 15
@@ -98,12 +98,16 @@ To show a site (a toast's click):
    (`space.select` its space, `tab.select` its tab, `pane.focus` its pane) and
    `run("taw-fleet.show")`. A shown dashboard selects the site and opens its details at once; one
    coming into view does it when it draws;
-3. else `tab.new {mod: "taw-fleet", name: "TAW Fleet", space, props: {fleet, site, theme}}`.
+3. else `tab.new {mod: "taw-fleet", name: "TAW Fleet", space, props: {fleet, site, theme, stay: true}}`:
+   the new dashboard opens on the site.
 
-Or just step 3, always: a dashboard tab opened on a site (`props.site`) that finds another
-dashboard tab open hands the site to it (steps 1 and 2) and closes itself; one that finds none,
-given `props.space` (a Herdr space's name) and opened elsewhere, moves there. It closes only a tab
-that holds nothing but itself, never the last tab of a space. `props.stay: true` skips both.
+There is only ever one dashboard tab. Where a caller can't see Herdr's panes (a toast's action is
+one command; taw-fleet itself, for a Mac notification's click; the palette), it opens a **router
+tab** instead: `tab.new {mod: "taw-fleet", name, props: {route: true, tab: name, fleet?, site?,
+theme?, space?}}`, where `name` starts with `TAW Fleet ·` and is unique (the router finds its own tab
+by it; `space` is the fleet's `herdr_space`, by name). The router does steps 1 and 2 and closes
+itself; with no dashboard open it becomes the dashboard (renamed `TAW Fleet`), moving to `space` (or
+the current fleet's `herdr_space`) when it opened elsewhere. It never closes the last tab of a space.
 
 ## History
 

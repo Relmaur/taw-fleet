@@ -812,8 +812,8 @@ the selected site's details, notes and actions. ↑/↓ (or j/k) move, enter sho
   (**w**), update (**u**, **U** for all), merge (**M**), pull content (**C**), publish (**p**) and its
   undo (**x**), a restore point (**z**), the monthly report (**m**), the scaffold check (**y**, **Y**)
   and apply (**S**), a new site (**n**), the next setup step (**I**). The split stays when the command
-  ends, with its output; the next action's split takes the place of one that has finished, and goes
-  beside one still running. With the dashboard placed as a block of a layout rather than a tab of its
+  ends, with its output and a shell (it runs in your login shell, as Herdr's tabs do); the next
+  action's split takes the place of one that has finished, and goes beside one still running. With the dashboard placed as a block of a layout rather than a tab of its
   own, these open in a new tab instead. **t** opens a terminal in a new tab.
 - What changes something **asks first in Herdr's confirm dialog**, then runs with `--yes`: update this
   site, apply the scaffold, merge (when the theme has one pull request), start/stop (**s**), restart
@@ -849,7 +849,8 @@ taw-fleet; a mod that meets a newer schema says so instead of guessing.
 **Watch alerts show as Herdr toasts**, beside the Mac's notifications: what `taw-fleet watch` tells
 (a failed deploy, a site down, new comments, an update ready…), each toast naming its fleet, red for
 bad news, with taw-fleet's mark. Clicking one shows that site in the dashboard tab already open, or
-opens one in the fleet's Herdr space. A Mac notification's click does the same while Herdr runs (else
+opens one in the fleet's Herdr space: there is only ever one TAW Fleet tab (the palette's *TAW
+Fleet* brings it forward too). A Mac notification's click does the same while Herdr runs (else
 it opens the terminal dashboard in a window, as before). One
 copy of the mod tells them, however many are open, and nothing twice, even after Herdr restarts;
 news older than 15 minutes is left to the Mac's notification. More than four at once come as the
