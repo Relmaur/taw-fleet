@@ -865,7 +865,9 @@ each fleet's own `args`, so one fleet's settings never reach another's commands.
 reads taw-fleet's caches; **L** (or the header's refresh icon, or the palette's *Refresh TAW Fleet*) asks GitHub, production
 and BugSmash again, and **r** reads every fleet again. Pull requests are read when it opens and on
 **L**. Colors come from your Herdr theme. Run `taw-fleet herdr install` again after upgrading
-taw-fleet; a mod that meets a newer schema says so instead of guessing.
+taw-fleet; a mod that meets a newer schema says so instead of guessing. Each file the install
+changes is first copied beside itself as `<file>.bak-YYYYMMDD-HHMMSS`; files already the same are
+left alone.
 
 **Watch alerts show as Herdr toasts**, beside the Mac's notifications: what `taw-fleet watch` tells
 (a failed deploy, a site down, new comments, an update ready…), each toast naming its fleet, red for

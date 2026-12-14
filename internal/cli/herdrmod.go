@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -30,7 +31,8 @@ func newHerdrInstallCmd(info BuildInfo, d Deps) *cobra.Command {
 		Long: "Copy the TAW Fleet mod into Herdr's mods folder (~/.config/herdr-app/mods/taw-fleet,\n" +
 			"or $HERDR_APP_HOME/mods/taw-fleet), with install.json naming this taw-fleet. Herdr picks\n" +
 			"it up at once: open it from the command palette (TAW Fleet), or place it in a layout.\n" +
-			"Run it again after upgrading taw-fleet. Nothing else in Herdr's folder changes.",
+			"Run it again after upgrading taw-fleet. A file it changes is first copied beside itself\n" +
+			"as <file>.bak-YYYYMMDD-HHMMSS. Nothing else in Herdr's folder changes.",
 		Example: "  taw-fleet herdr install\n  taw-fleet herdr install --where",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -53,8 +55,12 @@ func newHerdrInstallCmd(info BuildInfo, d Deps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Installed the TAW Fleet mod in %s (%d files).\n"+
-				"In Herdr: the command palette's TAW Fleet opens it in a tab.\n", res.Dir, len(res.Files))
+			w := cmd.OutOrStdout()
+			msg := fmt.Sprintf("Installed the TAW Fleet mod in %s (%d files).\n", res.Dir, len(res.Files))
+			if n := len(res.Backups); n > 0 {
+				msg += fmt.Sprintf("%d changed; the old copies are beside them: %s\n", n, strings.Join(res.Backups, ", "))
+			}
+			_, err = fmt.Fprint(w, msg+"In Herdr: the command palette's TAW Fleet opens it in a tab.\n")
 			return err
 		},
 	}

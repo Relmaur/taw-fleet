@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Relmaur/taw-fleet/internal/paths"
 )
@@ -40,27 +41,50 @@ func ModDir(p paths.Paths) string { return filepath.Join(AppHome(p), "mods", Mod
 
 // Installed says what Install wrote.
 type Installed struct {
-	Dir   string
-	Files []string
+	Dir     string
+	Files   []string
+	Backups []string // copies of the files it changed: <file>.bak-YYYYMMDD-HHMMSS
 }
 
 // Install writes the mod's files and install.json (which taw-fleet the mod
 // runs: exe, a path that survives upgrades) into ModDir. Each file is
 // written beside its place as a hidden file and renamed over it, so Herdr,
 // which reloads a mod when a file of it changes, never loads half a file.
-// Nothing else in Herdr's folder is touched.
+// A file it changes is first copied beside itself as
+// <file>.bak-YYYYMMDD-HHMMSS (this Mac's rule for the files in Herdr's
+// folder); one that is already the same is left alone. Nothing else in
+// Herdr's folder is touched.
 func Install(p paths.Paths, exe, version string) (Installed, error) {
 	dir := ModDir(p)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Installed{}, err
 	}
 	out := Installed{Dir: dir}
+	stamp := time.Now().Format("20060102-150405")
 	write := func(name string, data []byte) error {
+		target := filepath.Join(dir, name)
+		old, err := os.ReadFile(target)
+		switch {
+		case err == nil && string(old) == string(data):
+			out.Files = append(out.Files, name) // already this one
+			return nil
+		case err == nil:
+			bak, err := backupName(target, stamp)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(bak, old, 0o644); err != nil {
+				return err
+			}
+			out.Backups = append(out.Backups, filepath.Base(bak))
+		case !os.IsNotExist(err):
+			return err
+		}
 		tmp := filepath.Join(dir, "."+name+".tmp")
 		if err := os.WriteFile(tmp, data, 0o644); err != nil {
 			return err
 		}
-		if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		if err := os.Rename(tmp, target); err != nil {
 			_ = os.Remove(tmp)
 			return err
 		}
@@ -84,6 +108,22 @@ func Install(p paths.Paths, exe, version string) (Installed, error) {
 		return out, err
 	}
 	return out, nil
+}
+
+// backupName is <file>.bak-<stamp>, with -2, -3… after it when two installs
+// change the file within the same second.
+func backupName(file, stamp string) (string, error) {
+	name := file + ".bak-" + stamp
+	for n := 2; ; n++ {
+		_, err := os.Lstat(name)
+		if os.IsNotExist(err) {
+			return name, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		name = fmt.Sprintf("%s.bak-%s-%d", file, stamp, n)
+	}
 }
 
 // ModFiles lists the shipped files (what Install writes, besides

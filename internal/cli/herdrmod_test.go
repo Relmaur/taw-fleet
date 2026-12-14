@@ -78,9 +78,25 @@ func TestHerdrInstall(t *testing.T) {
 	if _, err := run(t, p, "herdr", "install", "--exe", tried); err != nil {
 		t.Fatal(err)
 	}
+	first := data
 	data, _ = os.ReadFile(filepath.Join(dir, "install.json"))
 	if err := json.Unmarshal(data, &info); err != nil || info.Exe != tried {
 		t.Errorf("--exe: install.json = %s", data)
+	}
+	// Only install.json changed: it alone is backed up, holding what it held.
+	baks, _ := filepath.Glob(filepath.Join(dir, "*.bak-*"))
+	if len(baks) != 1 || !regexp.MustCompile(`/install\.json\.bak-\d{8}-\d{6}$`).MatchString(baks[0]) {
+		t.Fatalf("backups = %v, want install.json's alone", baks)
+	}
+	if b, _ := os.ReadFile(baks[0]); string(b) != string(first) {
+		t.Errorf("the backup holds %s, want the old %s", b, first)
+	}
+	// The same again changes nothing, so nothing more is backed up.
+	if _, err := run(t, p, "herdr", "install", "--exe", tried); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := filepath.Glob(filepath.Join(dir, "*.bak-*")); len(again) != 1 {
+		t.Errorf("an unchanged install backed up %v", again)
 	}
 	if _, err := run(t, p, "herdr", "install", "--exe", filepath.Join(p.Home, "nope")); err == nil {
 		t.Error("--exe must name a program")
