@@ -804,6 +804,25 @@ it works as a whole tab and as a narrow block (280–480 px, where each site is 
 fleet on this Mac, each in its own section: the sites and their themes, taw/core (▲ when behind), the
 production site (LIVE), open client comments (FB), git and open pull requests (⇡), the findings, and
 the selected site's details, notes and actions. ↑/↓ (or j/k) move, enter shows a site's details.
+**Filter** with **/** (or click the box above the list): the terminal dashboard's words, `-word`,
+`#tag`, `is:`, `has:`, `kind:` and `core:`; esc clears it. Under the box, chips for the common
+states (running, behind on taw/core, comments, pull requests, findings, uncommitted) and every tag,
+each with how many sites it finds: click one to show only those, shift-click to leave them out. A
+site's tags show on its row too, and a click there filters by that tag.
+←/→ fold and show the details, as the terminal dashboard's arrows fold its groups: the pane
+beside the list in a wide window (the header's panel icon does the same, for a wider list), else
+the selected site's own (each row's chevron too).
+The TAW ecosystem's own themes (the umbrella's taw-theme and taw-gutenberg) come last, at the
+end of the window after every fleet, under a rule and a **TAW ecosystem** heading: they go by their own names (◆ running, ◇ halted, with
+the Local site they live in after), and have no production or client feedback, since they're the
+scaffolds client sites are made from.
+The header sums up the fleet's client sites (sites, running, behind on taw/core) and, beside it, the fleet's actions
+as icons: update all (**U**), a new site (**n**) and Claude in the fleet's folder (**>**). With several
+fleets they act on the selected site's fleet; each icon's tooltip names it. The selected site's details
+start with its own icons (Claude, a skill · editor, Finder, terminal · the site, wp-admin, production,
+the repository), then a card for each part: Local and production (side by side when there's room),
+theme, git & GitHub, client feedback, findings, notes and actions, each with its state at a glance. Click a card's heading to fold it
+(its state still shows); a fold holds as you move from site to site.
 
 **Actions** are the terminal dashboard's, by the same keys, and the details list them all by group
 (one that can't run now is dimmed and says why). Each runs taw-fleet's own command:
@@ -822,9 +841,11 @@ the selected site's details, notes and actions. ↑/↓ (or j/k) move, enter sho
   request when there are several, update all's list of what it leaves out, publish's review in your
   browser.
 - Start/stop, restart and the branch switch run in the background; a notification says how it went.
-- Claude Code opens in a new tab: **c** in the theme's folder, **>** in the fleet's folder, **A** with
-  the update prompt (`taw-fleet handoff`), **X** with the resolve-comments prompt
-  (`taw-fleet comments <site> --prompt`).
+- Claude Code: **c** in the theme's folder and **>** in the fleet's folder open in the split below
+  the dashboard, like the actions above. A Claude still running there is never replaced: the same
+  folder's gets the keyboard, and for another folder the dashboard asks before opening a second
+  beside it. **A** with the update prompt (`taw-fleet handoff`) and **X** with the resolve-comments
+  prompt (`taw-fleet comments <site> --prompt`) open in a new tab, the prompt as Claude's first message.
 - **e** editor, **f** Finder, **b** (or **o**) the site, **B** wp-admin, **P** production, **g** the
   repository, **G** its pull requests, **F** the BugSmash comments.
 - **N** writes a note (enter adds it, esc leaves the box). **T** (or **#**) edits the site's tags:
@@ -841,7 +862,7 @@ work or run). A fleet's tabs open in the Herdr space its settings name (`herdr_s
 
 It reads only taw-fleet's `--json` (schema 1, see `docs/json-contract.md`), running taw-fleet with
 each fleet's own `args`, so one fleet's settings never reach another's commands. Every few minutes it
-reads taw-fleet's caches; **L** (or ↻, or the palette's *Refresh TAW Fleet*) asks GitHub, production
+reads taw-fleet's caches; **L** (or the header's refresh icon, or the palette's *Refresh TAW Fleet*) asks GitHub, production
 and BugSmash again, and **r** reads every fleet again. Pull requests are read when it opens and on
 **L**. Colors come from your Herdr theme. Run `taw-fleet herdr install` again after upgrading
 taw-fleet; a mod that meets a newer schema says so instead of guessing.

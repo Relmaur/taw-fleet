@@ -41,10 +41,19 @@ func TestHerdrInstall(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if strings.Join(names, " ") != "icon.svg install.json main.js mod.json" {
-		t.Errorf("files = %v (no temporary file may stay)", names)
+	want := append([]string{"install.json"}, herdr.ModFiles()...)
+	slices.Sort(want)
+	if strings.Join(names, " ") != strings.Join(want, " ") {
+		t.Errorf("files = %v, want %v (no temporary file may stay)", names, want)
 	}
-	for _, name := range []string{"main.js", "mod.json", "icon.svg"} {
+	// Every icon main.js draws ships with it.
+	js, _ := herdr.ModFile("main.js")
+	for _, m := range regexp.MustCompile(`"((?:tool|sec)-[a-z-]+)"`).FindAllStringSubmatch(string(js), -1) {
+		if !slices.Contains(want, m[1]+".svg") {
+			t.Errorf("main.js draws %s.svg, which isn't shipped", m[1])
+		}
+	}
+	for _, name := range herdr.ModFiles() {
 		got, _ := os.ReadFile(filepath.Join(dir, name))
 		want, _ := herdr.ModFile(name)
 		if string(got) != string(want) {

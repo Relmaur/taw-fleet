@@ -4,7 +4,9 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -15,7 +17,7 @@ import (
 // herdr install` copies it into Herdr's mods folder. It reads only
 // taw-fleet's --json (schema 1).
 //
-//go:embed mod/main.js mod/mod.json mod/icon.svg
+//go:embed mod/main.js mod/mod.json mod/*.svg
 var modFiles embed.FS
 
 // ModName is the mod's folder name in Herdr, and the prefix of its commands
@@ -65,7 +67,7 @@ func Install(p paths.Paths, exe, version string) (Installed, error) {
 		out.Files = append(out.Files, name)
 		return nil
 	}
-	for _, name := range []string{"mod.json", "main.js", "icon.svg"} {
+	for _, name := range modNames() {
 		data, err := modFiles.ReadFile("mod/" + name)
 		if err != nil {
 			return out, err
@@ -82,6 +84,21 @@ func Install(p paths.Paths, exe, version string) (Installed, error) {
 		return out, err
 	}
 	return out, nil
+}
+
+// ModFiles lists the shipped files (what Install writes, besides
+// install.json).
+func ModFiles() []string { return modNames() }
+
+// modNames lists the shipped files: mod.json, main.js, then every icon
+// (the mark, the toolbar's) in name order.
+func modNames() []string {
+	names := []string{"mod.json", "main.js"}
+	icons, _ := fs.Glob(modFiles, "mod/*.svg")
+	for _, icon := range icons {
+		names = append(names, path.Base(icon))
+	}
+	return names
 }
 
 // ModFile is one of the mod's shipped files, for tests and `herdr show`.

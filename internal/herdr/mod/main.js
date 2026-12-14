@@ -19,7 +19,7 @@
 // `watch status --json` and toasts what's new; clicking one opens the
 // dashboard on its site. What was toasted is kept in shared state, so a copy
 // starting later, or Herdr after a restart, doesn't tell it again.
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces, openOverlay, readTextFile, appHome, home, settings, window, shared, setShared, watchFolder, focused, panes, props } from "herdr";
 
@@ -149,18 +149,144 @@ function ago(at) {
 const short = (v) => (v ?? "").replace(/^v/, "");
 const tilde = (p) => (p && p.startsWith(home()) ? "~" + p.slice(home().length) : p ?? "");
 
+// ecosystem: the theme is the umbrella's own taw-theme or taw-gutenberg
+// checkout, the scaffold every TAW site is made from, not a client site
+// (handoff.IsUmbrella in Go).
+const ecosystem = (th) => {
+  const repo = th?.git?.repo;
+  return Boolean(repo) && ["relmaur/taw-theme", "relmaur/taw-gutenberg"].includes(`${repo.owner}/${repo.name}`.toLowerCase());
+};
+// ecosystemSite: every TAW theme of the site is one (the counts leave it out).
+const ecosystemSite = (s) => {
+  const themes = (s.themes ?? []).filter((t) => t.is_taw);
+  return themes.length > 0 && themes.every(ecosystem);
+};
+
 // rows: one per TAW theme, as the terminal dashboard has them (a site with
-// none still gets one).
+// none still gets one); the ecosystem's come last, in a group of their own.
 function rowsOf(fleet) {
   const out = [];
   for (const s of fleet.sites) {
     const themes = (s.themes ?? []).filter((t) => t.is_taw);
     for (const t of themes.length ? themes : [null]) {
-      out.push({ key: `${fleet.key}/${s.slug}/${t?.dir ?? ""}`, fleet, site: s, theme: t });
+      out.push({ key: `${fleet.key}/${s.slug}/${t?.dir ?? ""}`, fleet, site: s, theme: t, eco: ecosystem(t) });
     }
   }
-  return out;
+  return [...out.filter((r) => !r.eco), ...out.filter((r) => r.eco)];
 }
+
+// ---- the filter (/) ------------------------------------------------------
+// The terminal dashboard's (internal/tui/filter.go): words that must all
+// match, "-" in front to leave out, #tag (tag:client: = any client), and
+// conditions: is:running, has:comments, kind:block, core:<1.95.
+
+const CONDITIONS = {
+  is: ["behind", "dirty", "unpushed", "running", "stopped", "live", "down", "failing", "deploying", "undeployed", "vite", "other", "moved"],
+  has: ["comments", "prs", "findings", "errors"],
+};
+// conditionsFor: the names value starts ("is:d" is dirty, down, deploying while typed).
+const conditionsFor = (field, value) => CONDITIONS[field].filter((c) => c.startsWith(value));
+
+// coreCompare reads core:<1.95, core:>=1.90, core:=1.97.1 or core:1.97 (a prefix).
+function coreCompare(v) {
+  let op = "";
+  for (const o of ["<=", ">=", "<", ">", "="]) if (v.startsWith(o)) { op = o; v = v.slice(o.length); break; }
+  return /^v?\d+(\.\d+){0,2}$/.test(v) ? { op, v: v.replace(/^v/, "") } : null;
+}
+const versionOf = (v) => {
+  const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(v ?? "");
+  return m ? [m[1], m[2] ?? 0, m[3] ?? 0].map(Number) : null;
+};
+function coreMatches(installed, cond) {
+  const c = coreCompare(cond);
+  const have = versionOf(installed);
+  if (!c || !have) return false;
+  if (!c.op) return `${short(installed)}.`.startsWith(`${c.v}.`); // core:1.97 is every 1.97.x
+  const want = versionOf(c.v);
+  const d = have[0] - want[0] || have[1] - want[1] || have[2] - want[2];
+  return { "<": d < 0, "<=": d <= 0, ">": d > 0, ">=": d >= 0, "=": d === 0 }[c.op];
+}
+
+// parseFilter splits q into terms; problems are the words it didn't understand.
+function parseFilter(q) {
+  const terms = [], problems = [];
+  for (let w of String(q ?? "").toLowerCase().split(/\s+/).filter(Boolean)) {
+    let neg = false;
+    if (w.length > 1 && w[0] === "-") { neg = true; w = w.slice(1); }
+    if (w.length > 1 && w[0] === "#") w = `tag:${w.slice(1)}`; // #retainer is tag:retainer
+    const i = w.indexOf(":");
+    if (i < 0) { terms.push({ neg, field: "", value: w }); continue; }
+    const field = w.slice(0, i), value = w.slice(i + 1);
+    if (!value) continue; // still being typed
+    const ok = field === "is" || field === "has" ? conditionsFor(field, value).length > 0
+      : field === "kind" ? ["classic", "block"].some((k) => k.startsWith(value))
+      : field === "core" ? coreCompare(value) !== null
+      : field === "tag"; // a tag nobody has yet just matches nothing
+    if (ok) terms.push({ neg, field, value });
+    else problems.push(w);
+  }
+  return { terms, problems };
+}
+
+// factsOf is what a filter term reads about a row (filterFactsOf in Go).
+function factsOf(r) {
+  const { site: s, theme: th, fleet: f } = r;
+  const kind = th?.kind === "gutenberg" ? "block" : th?.kind ?? ""; // the cards say "block"
+  const is = new Set();
+  const text = [s.slug, s.name, s.domain, th?.dir, th?.kind, kind, s.status, th?.core?.installed].filter(Boolean).map((x) => String(x).toLowerCase());
+  text.push(...(s.tags ?? [])); // a word finds a tag too
+  const set = (c, ok) => { if (ok) { is.add(c); text.push(c); } };
+  set("behind", Boolean(th?.core?.behind));
+  set("running", s.status === "running");
+  set("stopped", s.status === "halted");
+  set("vite", Boolean(th?.dev_server));
+  if (th?.account) { set("other", true); text.push(`@${th.account.toLowerCase()}`); }
+  const g = th?.git;
+  if (g) {
+    if (g.branch) text.push(g.branch.toLowerCase());
+    set("dirty", g.dirty > 0);
+    if (g.dirty > 0) text.push("uncommitted");
+    set("unpushed", !g.upstream || g.ahead > 0);
+  }
+  const live = f.live[s.slug];
+  set("live", Boolean(live));
+  set("moved", Boolean(s.moved));
+  if (live) set("down", !live.reachable || !live.verified);
+  const gh = th ? f.prs[`${s.slug}/${th.dir}`] : null;
+  if (gh) {
+    set("prs", (gh.pull_requests ?? []).length > 0);
+    set("failing", gh.head_checks === "failing" || Boolean(gh.deploy?.failed));
+    set("deploying", Boolean(gh.deploy?.running));
+    set("undeployed", (gh.deploy?.behind ?? 0) > 0);
+  }
+  if (f.feedback[s.slug]) set("comments", f.feedback[s.slug].open > 0);
+  for (const x of f.findings[s.slug] ?? []) {
+    set("findings", true);
+    if (x.severity === "error") set("errors", true);
+  }
+  return { text, is, kind, core: th?.core?.installed ?? "", tags: s.tags ?? [] };
+}
+
+function termMatches(t, facts) {
+  const hit = t.field === "" ? facts.text.some((h) => h.includes(t.value))
+    : t.field === "is" || t.field === "has" ? conditionsFor(t.field, t.value).some((c) => facts.is.has(c))
+    : t.field === "kind" ? Boolean(facts.kind) && facts.kind.startsWith(t.value)
+    : t.field === "core" ? coreMatches(facts.core, t.value)
+    : facts.tags.some((x) => x.startsWith(t.value)); // tag:client: is every client
+  return hit !== t.neg;
+}
+
+// FACETS: the filter bar's quick conditions, each a term to toggle.
+const FACETS = [
+  { term: "is:running", label: "● running" },
+  { term: "is:behind", label: "▲ behind" },
+  { term: "has:comments", label: "✉ comments" },
+  { term: "has:prs", label: "⇡ pull requests" },
+  { term: "has:findings", label: "⚑ findings" },
+  { term: "is:dirty", label: "± uncommitted" },
+];
+// termKey: a filter word as the bar compares them (#x and tag:x are one, - aside).
+const termKey = (w) => w.toLowerCase().replace(/^-/, "").replace(/^#/, "tag:");
 
 // ---- the actions --------------------------------------------------------
 
@@ -283,7 +409,8 @@ export default class TawFleet extends View {
     this.error = null;     // what stops the whole view (schema, no taw-fleet)
     this.loading = false;
     this.sel = null;       // a row's key
-    this.open = new Set(); // rows showing their details (cards)
+    this.open = new Set(); // rows showing their details (cards, table)
+    this.paneShut = false; // the details pane beside the list folded away (←)
     this.notes = {};       // site key → {at, list, error}
     this.busy = {};        // site key → what runs in the background
     this.prs = {};         // fleet key → its pull requests, kept between quiet loads
@@ -299,6 +426,8 @@ export default class TawFleet extends View {
     this.routes = 0;
     this.watching = new Map(); // folder → its FolderWatch, while leading
     this.splits = [];      // terminals of the splits this copy opened below it
+    this.splitJobs = {};   // by terminal: {folder, claude} (what it was opened for)
+    this.folded = new Set(); // the details' cards folded (by card, for every site)
     this.asked = 0;
     this.pending = null;   // {token, fn}: what the confirm dialog runs
     this.typing = null;    // the input that has the keyboard: "note", "tags", "skills"
@@ -317,10 +446,12 @@ export default class TawFleet extends View {
       s.on("blur", (_e, cx) => { if (this.typing === name) this.typing = null; cx.notify(); });
       return s;
     };
+    this.filter = input("filter", "Filter: words, #tag, is:running, has:comments, kind:block, core:<1.95… (/)", (cx) => { this.filter.blur(); this.handle.focus(); cx.notify(); });
+    this.filter.on("change", (_e, cx) => this.filtered(cx));
     this.note = input("note", "A note for whoever looks next… (enter adds it)", (cx) => this.addNote(cx));
     this.tags = input("tags", "Tags, by spaces: retainer es client:acme… (enter saves, esc leaves)", (cx) => this.saveTags(cx));
     this.skillFilter = input("skills", "Type to find a skill: what you want done, or its name (enter starts the first)", (cx) => {
-      const r = this.rows().find((x) => x.key === this.skillsFor);
+      const r = this.allRows().find((x) => x.key === this.skillsFor);
       const first = r && this.skillsMatching(r)[0];
       if (first) this.runSkill(r, first, cx);
     });
@@ -428,9 +559,10 @@ export default class TawFleet extends View {
   goTo(rows) {
     const g = this.goto;
     this.goto = null;
-    const ofSite = rows.filter((r) => r.fleet.key === g.fleet && r.site.slug === g.site);
+    const ofSite = this.allRows().filter((r) => r.fleet.key === g.fleet && r.site.slug === g.site);
     const r = ofSite.find((x) => x.theme?.dir === g.theme) ?? ofSite[0];
     if (!r) return;
+    if (!this.passes(r)) this.filter?.set_value(""); // asked for: the filter makes way
     this.sel = r.key;
     this.open.add(r.key);
     this.scroll.scroll_to_item(this.itemIndex(r.key));
@@ -600,8 +732,47 @@ export default class TawFleet extends View {
     this.watching.clear();
   }
 
-  rows() { return this.fleets.flatMap(rowsOf); }
-  row() { return this.rows().find((r) => r.key === this.sel) ?? null; }
+  // rows, in the list's order: every fleet's client sites, then the TAW
+  // ecosystem's scaffolds, one group at the end.
+  allRows() {
+    const all = this.fleets.flatMap(rowsOf);
+    return [...all.filter((r) => !r.eco), ...all.filter((r) => r.eco)];
+  }
+  // rows: those the filter lets through (all of them without one).
+  rows() { return this.allRows().filter((r) => this.passes(r)); }
+  row() { return this.allRows().find((r) => r.key === this.sel) ?? null; }
+
+  // query: the filter as typed; passes: whether a row matches every term.
+  query() { return this.filter?.value().trim() ?? ""; }
+  passes(r, terms = parseFilter(this.query()).terms) { return !terms.length || terms.every((t) => termMatches(t, factsOf(r))); }
+
+  // termState: whether the filter has the word: "in", "out" (-word) or "".
+  termState(term) {
+    const w = this.query().split(/\s+/).find((x) => x && termKey(x) === termKey(term));
+    return !w ? "" : w.startsWith("-") ? "out" : "in";
+  }
+
+  // toggleTerm adds the word to the filter, or takes it away; with out, it
+  // leaves those rows out instead (-word).
+  toggleTerm(term, out, cx) {
+    const had = this.termState(term);
+    const rest = this.query().split(/\s+/).filter((x) => x && termKey(x) !== termKey(term));
+    if (had !== (out ? "out" : "in")) rest.push(`${out ? "-" : ""}${term}`);
+    this.filter.set_value(rest.join(" "));
+    this.filtered(cx);
+  }
+
+  // filtered keeps the selection on a row the filter shows.
+  filtered(cx) {
+    const rows = this.rows();
+    if (rows.length && !rows.some((r) => r.key === this.sel)) this.sel = rows[0].key;
+    cx.notify();
+  }
+
+  clearFilter(cx) {
+    this.filter?.set_value("");
+    this.filtered(cx);
+  }
 
   // notesFor reads a site's notes (show --json) when its details open.
   notesFor(row, cx) {
@@ -678,6 +849,7 @@ export default class TawFleet extends View {
     for (const p of ours.filter((x) => x.program?.shell)) run("pane.close", { pane: p.pane });
     const busy = ours.filter((x) => !x.program?.shell);
     this.splits = busy.map((p) => p.terminal);
+    this.splitJobs = Object.fromEntries(this.splits.filter((s) => this.splitJobs[s]).map((s) => [s, this.splitJobs[s]]));
     const before = new Set(terminals().map((t) => t.address));
     const at = busy.at(-1);
     run("pane.focus", { pane: at ? at.pane : me.pane });
@@ -685,7 +857,8 @@ export default class TawFleet extends View {
     // user's shell, as a tab's program runs, it keeps its output and a shell.
     const wrapped = inShell(this.shell ?? "/bin/zsh", argv);
     run("terminal.open", { argv: wrapped, folder: folder || home(), place: at ? "right" : "down", name });
-    this.labelNew(before, { fleet, site, kind, argv: wrapped, folder: folder || home() }, (t) => this.splits.push(t), cx);
+    const job = { folder: folder || home(), claude: argv.at(-1) === "claude" };
+    this.labelNew(before, { fleet, site, kind, argv: wrapped, folder: job.folder }, (t) => { this.splits.push(t); this.splitJobs[t] = job; }, cx);
   }
 
   // cliTab runs taw-fleet on the row's fleet in the theme's folder (the
@@ -699,13 +872,26 @@ export default class TawFleet extends View {
     else this.openTab(job, cx);
   }
 
-  // claude opens Claude Code in a new tab in folder, with task as its first
-  // message. A fleet other than the default keeps its settings for any
-  // taw-fleet Claude runs.
+  // claude opens Claude Code in folder: plain `claude` from PATH (in the
+  // login shell, so the account follows the folder), in the split below the
+  // dashboard when it's a pane of its own, else in a new tab; one with a
+  // task (its first message) always in a tab. A Claude already running in
+  // the split is never replaced: the same folder's is focused, another's
+  // asks before a second opens beside it. A fleet other than the default
+  // keeps its settings for any taw-fleet Claude runs.
   claude(fleet, folder, site, kind, task, cx) {
     if (!folder) return;
     const argv = fleet.info.default ? ["claude"] : ["env", `TAW_FLEET_CONFIG=${fleet.info.settings}`, "claude"];
-    this.openTab({ fleet, site, kind, name: site ? `claude ${site}` : `claude ${fleet.name}`, folder, argv, task }, cx);
+    const job = { fleet, site, kind, name: site ? `claude ${site}` : `claude ${fleet.name}`, folder, argv };
+    const me = task ? null : this.ownPane();
+    if (!me) { this.openTab({ ...job, task }, cx); return; }
+    const live = panes().find((p) => p.tab === me.tab && this.splits.includes(p.terminal) && !p.program?.shell
+      && (this.splitJobs[p.terminal]?.claude || p.program?.key === "claude"));
+    if (!live) { this.openSplit(job, me, cx); return; }
+    const was = this.splitJobs[live.terminal]?.folder ?? live.cwd ?? "";
+    if (was === folder) { run("pane.focus", { pane: live.pane }); return; }
+    this.ask(`Claude is running below, in ${tilde(was)}`, `Start another Claude in ${tilde(folder)} beside it? The one running stays.`,
+      (cx) => this.openSplit(job, me, cx), cx);
   }
 
   // claudeWith asks taw-fleet for the prompt (the same one the terminal
@@ -793,7 +979,7 @@ export default class TawFleet extends View {
   // saveTags sets the tags typed (all of them: replacing the old ones;
   // none: clearing them) through `taw-fleet tag`.
   saveTags(cx) {
-    const r = this.rows().find((x) => x.key === this.tagging);
+    const r = this.allRows().find((x) => x.key === this.tagging);
     if (!r) return;
     const words = this.tags.value().split(/[\s,]+/).filter(Boolean);
     this.tagging = null;
@@ -919,12 +1105,27 @@ export default class TawFleet extends View {
     let n = 0;
     for (const f of this.fleets) {
       n++;
-      for (const r of rowsOf(f)) {
+      for (const r of rowsOf(f).filter((x) => !x.eco && this.passes(x))) {
         if (r.key === key) return n;
         n++;
       }
     }
+    n += 2; // the spacer and the ecosystem's heading (or the no-match line)
+    for (const r of this.rows().filter((x) => x.eco)) {
+      if (r.key === key) return n;
+      n++;
+    }
     return 0;
+  }
+
+  // showDetails: → shows, ← folds the details, as the terminal dashboard's
+  // arrows open and fold its groups: the pane beside the list when the
+  // window has room for it, else the selected row's own.
+  showDetails(row, show, cx) {
+    if (this.roomy && (this.mode === "wide" || (show && this.paneShut))) this.paneShut = !show;
+    else if (row && show) this.open.add(row.key);
+    else if (row) this.open.delete(row.key);
+    cx.notify();
   }
 
   key(e, cx) {
@@ -932,7 +1133,8 @@ export default class TawFleet extends View {
       if (e.key === "escape") {
         if (this.typing === "tags") this.tagging = null;
         if (this.typing === "skills") this.skillsFor = null;
-        for (const s of [this.note, this.tags, this.skillFilter]) s.blur();
+        if (this.typing === "filter") this.clearFilter(cx); // esc clears it, as in the terminal
+        for (const s of [this.note, this.tags, this.skillFilter, this.filter]) s.blur();
         this.handle.focus();
         cx.stop_propagation();
         cx.notify();
@@ -947,6 +1149,10 @@ export default class TawFleet extends View {
     switch (ch) {
       case "down": case "j": this.move(1, cx); break;
       case "up": case "k": this.move(-1, cx); break;
+      case "/": this.filter?.focus(); break;
+      case "escape": if (!this.query()) return; this.clearFilter(cx); break;
+      case "left": this.showDetails(row, false, cx); break;
+      case "right": this.showDetails(row, true, cx); break;
       case "enter": if (row) { this.open.has(row.key) ? this.open.delete(row.key) : this.open.add(row.key); cx.notify(); } break;
       default: {
         const a = BY_KEY.get(ch);
@@ -964,17 +1170,29 @@ export default class TawFleet extends View {
     if (!checking()) this.showShared(); // a site another copy or the desk asked to show
     const zoom = Number(settings()?.zoom) || 1;
     const w = this.width / zoom;
-    const mode = !w || w < TABLE ? "cards" : w < WIDE ? "table" : "wide";
+    // roomy: the details fit beside the list; paneShut (← or the header's
+    // panel icon) folds them away, and rows then open their own, as a table's.
+    const roomy = Boolean(w) && w >= WIDE;
+    const mode = !w || w < TABLE ? "cards" : !roomy || this.paneShut ? "table" : "wide";
+    this.mode = mode;
+    this.roomy = roomy;
     const row = this.row();
+    // The TAW ecosystem sits at the end of the window, after every fleet: a
+    // spacer takes the room the sites leave, as the terminal dashboard's last rows.
+    const eco = this.rows().filter((r) => r.eco);
     const list = v_flex().id("tf-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
-      .children(this.fleets.flatMap((f) => [this.fleetHeader(f, mode, t), ...rowsOf(f).map((r) => this.card(r, mode, t, cx))]));
+      .children([
+        ...this.fleets.flatMap((f) => [this.fleetHeader(f, mode, t), ...rowsOf(f).filter((r) => !r.eco && this.passes(r)).map((r) => this.card(r, mode, t, cx))]),
+        ...(!this.rows().length && this.query() ? [div().px(14).py(10).text_size(12.5).text_color(t.dim).child(`No site matches “${this.query()}”. esc clears the filter.`)] : []),
+        ...(eco.length ? [div().id("tf-eco-room").flex_1().min_h(0), this.ecosystemHeader(mode, t), ...eco.map((r) => this.card(r, mode, t, cx))] : []),
+      ]);
     const body = this.error ? this.message(this.error, t.blocked)
       : !this.fleets.length ? this.message(checking() ? "TAW Fleet" : this.loading ? "Reading the fleet…" : "No fleets.", t.dim)
       : mode === "wide" ? h_flex().flex_1().min_h(0).items_start()
-          .child(v_flex().flex_1().min_w(0).h_full().child(this.columns(t)).child(list))
-          .child(v_flex().id("tf-detail").w(380).flex_none().h_full().overflow_y_scrollbar().border_l(1).border_color(t.border).p(14).gap(12)
+          .child(v_flex().flex_1().min_w(0).h_full().child(this.filterBar(mode, t)).child(this.columns(mode, t)).child(list))
+          .child(v_flex().id("tf-detail").w(w >= 1300 ? 440 : 380).flex_none().h_full().overflow_y_scrollbar().border_l(1).border_color(t.border).p(14).gap(12)
             .child(row ? this.details(row, t, cx) : div().text_color(t.dim).child("Pick a site.")))
-      : v_flex().flex_1().min_h(0).when(mode === "table", (el) => el.child(this.columns(t))).child(list);
+      : v_flex().flex_1().min_h(0).child(this.filterBar(mode, t)).when(mode === "table", (el) => el.child(this.columns(mode, t))).child(list);
     return v_flex().id("root").on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } })
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).overflow_hidden().bg(t.surface).text_color(t.foreground).text_size(mode === "cards" ? 12.5 : 13)
@@ -987,49 +1205,161 @@ export default class TawFleet extends View {
   }
 
   header(mode, t) {
-    const sites = this.fleets.reduce((n, f) => n + f.sites.length, 0);
-    const running = this.fleets.reduce((n, f) => n + f.sites.filter((s) => s.status === "running").length, 0);
-    const behind = this.rows().filter((r) => r.theme?.core?.behind).length;
+    // Client sites only: the TAW ecosystem's scaffolds have a group of their own.
+    const sites = this.fleets.reduce((n, f) => n + f.sites.filter((s) => !ecosystemSite(s)).length, 0);
+    const running = this.fleets.reduce((n, f) => n + f.sites.filter((s) => !ecosystemSite(s) && s.status === "running").length, 0);
+    const behind = this.allRows().filter((r) => !r.eco && r.theme?.core?.behind).length;
     const facts = mode === "cards" ? [`${sites} sites`, `${running} running`]
       : [`⌂ ${sites} sites`, `● ${running} running`, ...(behind ? [`↑ ${behind} behind on taw/core`] : [])];
-    return h_flex().h(mode === "cards" ? 34 : 40).flex_none().px(12).gap(10).items_center().border_b(1).border_color(t.border).bg(t.chrome)
+    return h_flex().h(mode === "cards" ? 36 : 42).flex_none().px(12).gap(10).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .child(div().flex_none().font_semibold().child("◆ TAW Fleet"))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(facts.join("  ·  ")))
+      .child(div().flex_shrink(1).min_w(0).truncate().text_size(12).text_color(t.muted).child(facts.join("  ·  ")))
+      .child(this.toolbar(t))
+      .child(div().flex_1())
       .child(div().flex_none().text_size(11.5).text_color(t.dim).child(this.loading ? "reading…" : this.updated ? ago(new Date(this.updated).toISOString()) : ""))
-      .child(div().id("tf-refresh").flex_none().px(6).py(2).rounded(5).cursor_pointer().text_color(t.muted).hover((s) => s.bg(t.hover))
-        .tooltip("Refresh: ask GitHub, production and BugSmash (L)")
-        .on_click((_e, cx) => this.load(cx, true)).child("↻"));
+      .when(Boolean(this.roomy), (el) => el.child(this.tool("tf-pane", "tool-panel",
+        this.paneShut ? "Show the site's details beside the list (→)" : "Hide the site's details, for a wider list (←)", "", t,
+        (_e, cx) => { this.paneShut = !this.paneShut; cx.notify(); })))
+      .child(this.tool("tf-refresh", "tool-refresh", "Refresh: ask GitHub, production and BugSmash again (L)", "", t, (_e, cx) => this.load(cx, true)));
+  }
+
+  // toolbar: the fleet's actions as icons beside the summary, after a
+  // divider. They act on the selected site's fleet (the first with none).
+  toolbar(t) {
+    const f = this.row()?.fleet ?? this.fleets[0];
+    if (!f) return div().flex_none();
+    const at = { fleet: f, site: null, theme: null };
+    const which = this.fleets.length > 1 ? `, in the ${f.name} fleet (the selected site's)` : "";
+    const item = (key, icon) => {
+      const a = BY_KEY.get(key);
+      return this.tool(`tf-tool-${key}`, icon, `${titleOf(a, at)}${which} (${key}): ${a.tip}`, a.off?.(at) ?? "", t, (_e, cx) => this.act(a, at, cx));
+    };
+    return h_flex().flex_none().gap(2).items_center()
+      .child(div().w(1).h(18).mr(6).flex_none().bg(t.border))
+      .child(item("U", "tool-update")).child(item("n", "tool-new")).child(item(">", "tool-claude"));
+  }
+
+  // tool is an icon button, tinted by the theme; one that can't run now is
+  // dimmed and its tooltip says why.
+  tool(id, icon, tip, off, t, onClick) {
+    return h_flex().id(id).flex_none().size(28).rounded(7).items_center().justify_center()
+      .text_color(off ? t.dim : t.muted).tooltip(off ? `${tip}. Not now: ${off}` : tip)
+      .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+      .on_click((e, cx) => { cx.stop_propagation(); if (!off) onClick(e, cx); })
+      .child(svg(`mods/taw-fleet/${icon}.svg`).size(16).flex_none());
   }
 
   fleetHeader(f, mode, t) {
     const folder = f.info.folder;
-    const at = { fleet: f, site: null, theme: null };
-    const fleetButton = (a, label) => this.button(`tf-${a.key}-${f.key}`, label, t, `${a.tip} (${a.key})`, (_e, cx) => this.act(a, at, cx));
     return h_flex().id(`tf-fleet-${f.key}`).flex_none().px(12).pt(12).pb(6).gap(6).items_center()
       .child(div().flex_none().font_semibold().text_color(t.foreground).child(`${f.mark ? f.mark + " " : ""}${f.name}`))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(f.error ? t.blocked : t.dim)
-        .child(f.error ?? [`${f.sites.length} sites`, ...(mode !== "cards" && folder ? [tilde(folder)] : [])].join("  ·  ")))
-      .when(mode !== "cards", (el) => el.child(fleetButton(BY_KEY.get("U"), "Update all")).child(fleetButton(BY_KEY.get("n"), "New site")))
-      .when(Boolean(folder), (el) => el.child(this.button(`tf-claude-${f.key}`, "Claude", t, `Claude Code in the ${f.name} fleet's folder (>)`,
-        (_e, cx) => this.claude(f, folder, "", "chat", "", cx))));
+        .child(f.error ?? [this.query()
+          ? `${new Set(rowsOf(f).filter((r) => !r.eco && this.passes(r)).map((r) => r.site.slug)).size} of ${f.sites.filter((s) => !ecosystemSite(s)).length} sites`
+          : `${f.sites.filter((s) => !ecosystemSite(s)).length} sites`, ...(mode !== "cards" && folder ? [tilde(folder)] : [])].join("  ·  ")));
   }
 
-  columns(t) {
+  // ecosystemHeader opens the TAW ecosystem's group, at the end of the list: taw-theme and
+  // taw-gutenberg, the scaffolds every site is made from, under a rule so
+  // they don't read as client sites.
+  ecosystemHeader(mode, t) {
+    return v_flex().id("tf-eco").flex_none().mx(12).mt(14).pt(10).pb(4).gap(2).border_t(1).border_color(t.border)
+      .child(h_flex().gap(7).items_center()
+        .child(svg("mods/taw-fleet/sec-ecosystem.svg").size(14).flex_none().text_color(t.accent))
+        .child(div().flex_none().text_size(11).font_semibold().text_color(t.accent).child("TAW ECOSYSTEM"))
+        .when(mode !== "cards", (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child("the scaffolds every TAW site is made from; released as tags, never deployed"))))
+      .when(mode === "cards", (el) => el.child(div().text_size(11.5).text_color(t.dim).child("the scaffolds every TAW site is made from")));
+  }
+
+  // filterBar: the filter as you type it (/), and beneath it the quick
+  // conditions and every tag as chips: a click adds or takes away the term,
+  // shift-click leaves those sites out (-term). The terminal's grammar.
+  filterBar(mode, t) {
+    if (!this.filter) return div();
+    const q = this.query();
+    const { problems } = parseFilter(q);
+    const all = this.allRows();
+    const shown = this.rows().length;
+    const count = (term) => all.filter((r) => this.passes(r, parseFilter(term).terms)).length;
+    const tags = new Map();
+    for (const f of this.fleets) for (const s of f.sites) for (const x of s.tags ?? []) tags.set(x, (tags.get(x) ?? 0) + 1);
+    const facets = FACETS.map((x) => ({ ...x, n: count(x.term) })).filter((x) => x.n || this.termState(x.term));
+    const tagList = [...tags].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return v_flex().id("tf-filter").flex_none().px(12).pt(8).pb(7).gap(6).border_b(1).border_color(t.border)
+      .child(h_flex().gap(8).items_center()
+        .child(svg("mods/taw-fleet/tool-filter.svg").size(14).flex_none().text_color(q ? t.accent : t.dim))
+        .child(Input.new(this.filter).flex_1().min_w(0).h(28).px(8).rounded(7).border_1()
+          .border_color(this.typing === "filter" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground))
+        .when(Boolean(q), (el) => el
+          .child(div().flex_none().text_size(11.5).text_color(t.muted).child(`${shown} of ${all.length}`))
+          .child(this.tool("tf-filter-clear", "tool-close", "Clear the filter (esc)", "", t, (_e, cx) => this.clearFilter(cx)))))
+      .when(problems.length > 0, (el) => el.child(div().text_size(11.5).text_color(t.working).child(`Not understood: ${problems.sort().join(", ")}`)))
+      .when(facets.length + tagList.length > 0, (el) => el.child(h_flex().gap(5).flex_wrap().items_center()
+        .children(facets.map((x) => this.chip2(`tf-facet-${x.term}`, x.label, x.n, x.term, t, false)))
+        .when(facets.length > 0 && tagList.length > 0, (el) => el.child(div().w(1).h(14).mx(3).flex_none().bg(t.border)))
+        .when(tagList.length > 0, (el) => el.child(svg("mods/taw-fleet/tool-tag.svg").size(13).flex_none().text_color(t.dim)))
+        .children(tagList.map(([x, n]) => this.chip2(`tf-tag-${x}`, `#${x}`, n, `#${x}`, t, true)))));
+  }
+
+  // chip2 is one of the filter bar's chips: on (accent), left out (struck
+  // through, red) or off; its count is how many sites it finds.
+  chip2(id, label, n, term, t, isTag) {
+    const st = this.termState(term);
+    const color = st === "in" ? t.accent : st === "out" ? t.blocked : t.muted;
+    const what = isTag ? `sites tagged ${label}` : `sites: ${label.replace(/^\S+ /, "")}`;
+    return h_flex().id(id).flex_none().h(22).px(8).gap(5).items_center().rounded(11).border_1().cursor_pointer()
+      .border_color(st ? color : t.border).bg(st === "in" ? t.selected : t.chrome).text_size(11.5).text_color(color)
+      .hover((s) => s.bg(t.hover).text_color(st ? color : t.foreground))
+      .tooltip(st === "in" ? `Showing only ${what}: click to stop` : st === "out" ? `Leaving out ${what}: shift-click to stop`
+        : `Show only ${what} (shift-click leaves them out)`)
+      .on_click((e, cx) => { cx.stop_propagation(); this.toggleTerm(term, Boolean(e.modifiers?.shift), cx); })
+      .child(div().flex_none().when(st === "out", (el) => el.line_through()).child(label))
+      .child(div().flex_none().text_size(10.5).text_color(st ? color : t.dim).child(String(n)));
+  }
+
+  // tagChips: the site's tags on its row, each a click away from filtering
+  // by it; past max, a +n says how many more.
+  tagChips(r, t, max) {
+    const tags = r.site.tags ?? [];
+    if (!tags.length) return null;
+    return h_flex().flex_none().gap(4).items_center()
+      .children(tags.slice(0, max).map((x) => {
+        const st = this.termState(`#${x}`);
+        return div().id(`tf-rtag-${r.key}-${x}`).flex_none().h(16).px(6).rounded(8).text_size(10.5).cursor_pointer()
+          .bg(st === "in" ? t.selected : t.hover).text_color(st === "in" ? t.accent : t.muted)
+          .hover((s) => s.text_color(t.foreground))
+          .tooltip(st === "in" ? `Stop filtering by #${x}` : `Show only sites tagged #${x} (shift-click leaves them out)`)
+          .on_click((e, cx) => { cx.stop_propagation(); this.toggleTerm(`#${x}`, Boolean(e.modifiers?.shift), cx); })
+          .child(`#${x}`);
+      }))
+      .when(tags.length > max, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).tooltip(tags.slice(max).map((x) => `#${x}`).join("  ")).child(`+${tags.length - max}`)));
+  }
+
+  columns(mode, t) {
     const col = (text, width) => div().w(width).flex_none().truncate().child(text);
     return h_flex().h(26).flex_none().px(12).gap(10).items_center().text_size(11).text_color(t.dim).border_b(1).border_color(t.border)
       .child(div().w(14).flex_none())
       .child(div().flex_1().min_w(0).child("SITE · THEME"))
-      .child(col("TAW/CORE", 118)).child(col("LIVE", 36)).child(col("FB", 36)).child(col("GIT", 150));
+      .child(col("TAW/CORE", 118)).child(col("LIVE", 36)).child(col("FB", 36)).child(col("GIT", 150))
+      .when(mode !== "wide", (el) => el.child(div().w(18).flex_none())); // the rows' chevrons
   }
 
   // card is a site's row: two lines in a table, a card in a block.
   card(r, mode, t, cx) {
-    const { site: s, theme: th, fleet: f } = r;
+    const { site: s, theme: th, fleet: f, eco } = r;
     const sel = r.key === this.sel;
+    // A row opens its own details where there's no pane beside the list.
+    const shown = this.open.has(r.key);
+    const chevron = h_flex().id(`tf-chev-${r.key}`).flex_none().size(18).rounded(5).items_center().justify_center().cursor_pointer()
+      .text_color(shown ? t.muted : t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground))
+      .tooltip(shown ? "Fold the details (←)" : "Show the details (→)")
+      .on_click((_e, cx) => { cx.stop_propagation(); this.sel = r.key; shown ? this.open.delete(r.key) : this.open.add(r.key); this.handle.focus(); cx.notify(); })
+      .child(svg(`mods/taw-fleet/${shown ? "tool-fold" : "tool-unfold"}.svg`).size(14).flex_none());
     const running = s.status === "running";
     const core = th?.core;
-    const live = f.live[s.slug];
-    const fb = f.feedback[s.slug];
+    // A scaffold has no production site or reviewers: its cells stay empty.
+    const live = eco ? null : f.live[s.slug];
+    const fb = eco ? null : f.feedback[s.slug];
     const finds = (f.findings[s.slug] ?? []).filter((x) => !th || !x.theme || x.theme === th.dir);
     const worst = finds.some((x) => x.severity === "error") ? t.blocked : finds.some((x) => x.severity === "warn") ? t.working : t.dim;
     const git = th?.git;
@@ -1037,13 +1367,17 @@ export default class TawFleet extends View {
     const prs = prsOf(r).length;
     const branch = git ? `${git.detached ? "detached" : git.branch}${git.dirty ? ` ±${git.dirty}` : ""}${git.ahead ? ` ↑${git.ahead}` : ""}${git.behind ? ` ↓${git.behind}` : ""}` : "—";
     const coreText = core?.installed ? `${short(core.installed)}${core.behind && core.latest ? ` ▲ ${short(core.latest)}` : ""}` : "—";
-    const liveDot = !live ? div().text_color(t.dim).child("—")
+    const liveDot = eco ? div() : !live ? div().text_color(t.dim).child("—")
       : div().text_color(live.reachable && live.verified ? t.done : live.error ? t.blocked : t.working).tooltip(live.error || live.url).child("●");
-    const fbText = !fb ? div().text_color(t.dim).child("—")
+    const fbText = eco ? div() : !fb ? div().text_color(t.dim).child("—")
       : div().text_color(fb.error ? t.blocked : fb.open ? t.working : t.dim).tooltip(fb.error || fb.project || "").child(fb.error ? "!" : String(fb.open));
-    const dot = div().w(14).flex_none().text_color(busy ? t.working : running ? t.done : t.dim).child(busy ? "◌" : running ? "●" : "○");
-    const name = div().flex_1().min_w(0).truncate().font_medium().child(s.slug);
-    const sub = busy ?? (th ? `${th.dir}${th.symlink ? " ↗" : ""}  ${th.kind ?? ""}` : "no TAW theme");
+    const dot = div().w(14).flex_none().text_color(busy ? t.working : running ? t.done : t.dim)
+      .when(eco, (el) => el.tooltip(`${s.slug} is ${running ? "running" : "halted"} in Local`))
+      .child(busy ? "◌" : eco ? (running ? "◆" : "◇") : running ? "●" : "○");
+    // A scaffold goes by its own name; the Local site it lives in comes after.
+    const name = div().flex_1().min_w(0).truncate().font_medium().child(eco ? th.dir : s.slug);
+    const sub = busy ?? (eco ? [th.version, th.kind, `in ${s.slug}${th.symlink ? " ↗" : ""}`, this.fleets.length > 1 && f.name].filter(Boolean).join("  ·  ")
+      : th ? `${th.dir}${th.symlink ? " ↗" : ""}  ${th.kind ?? ""}` : "no TAW theme");
     const base = v_flex().id(`tf-row-${r.key}`).flex_none().mx(6).px(6).py(5).gap(2).rounded(7).cursor_pointer()
       .when(sel, (el) => el.bg(t.selected)).when(!sel, (el) => el.hover((st) => st.bg(t.hover)))
       .on_click((e, cx) => {
@@ -1060,23 +1394,25 @@ export default class TawFleet extends View {
         .when(Boolean(fb?.open), (el) => el.child(div().text_color(t.working).tooltip("open client comments").child(`✉${fb.open}`)))
         .when(Boolean(live), (el) => el.child(liveDot));
       return base
-        .child(h_flex().gap(6).items_center().child(dot).child(name).child(badges))
+        .child(h_flex().gap(6).items_center().child(dot).child(name).when(Boolean(s.tags?.length), (el) => el.child(this.tagChips(r, t, 2))).child(badges).child(chevron))
         .child(h_flex().pl(20).gap(6).text_size(11.5).text_color(busy ? t.working : t.dim).child(div().flex_1().min_w(0).truncate().child(busy ?? `${sub} · ${coreText} · ${branch}`)))
-        .when(this.open.has(r.key), (el) => el.child(div().pl(20).pt(6).child(this.details(r, t, cx, true))));
+        .when(this.open.has(r.key), (el) => el.child(div().pl(20).pt(6).child(this.details(r, t, cx, true, false))));
     }
     const cell = (el, width) => el.w(width).flex_none().truncate();
     return base
-      .child(h_flex().gap(10).items_center().child(dot).child(name)
+      .child(h_flex().gap(10).items_center().child(dot).child(name).when(Boolean(s.tags?.length), (el) => el.child(this.tagChips(r, t, mode === "wide" ? 2 : 3)))
         .child(cell(div().text_color(core?.behind ? t.working : t.foreground).child(coreText), 118))
         .child(cell(liveDot, 36)).child(cell(fbText, 36))
-        .child(cell(div().text_color(git?.dirty ? t.working : t.foreground).child(`${branch}${prs ? `  ⇡${prs}` : ""}`), 150)))
+        .child(cell(div().text_color(git?.dirty ? t.working : t.foreground).child(`${branch}${prs ? `  ⇡${prs}` : ""}`), 150))
+        .when(mode !== "wide", (el) => el.child(chevron)))
       .child(h_flex().gap(10).text_size(11.5).text_color(t.dim)
         .child(div().w(14).flex_none())
         .child(div().flex_1().min_w(0).truncate().text_color(busy ? t.working : t.dim).child(sub))
         .child(cell(div().text_color(worst).child(finds.length ? `⚑ ${finds.length}` : ""), 118))
         .child(cell(div(), 36))
         .child(cell(div().child(fb?.oldest_at ? ago(fb.oldest_at).replace(" ago", "") : ""), 36))
-        .child(cell(div().child(git?.last_commit ? ago(git.last_commit) : ""), 150)))
+        .child(cell(div().child(git?.last_commit ? ago(git.last_commit) : ""), 150))
+        .when(mode !== "wide", (el) => el.child(div().w(18).flex_none())))
       .when(mode === "table" && this.open.has(r.key), (el) => el.child(div().pl(24).pt(8).pb(4).child(this.details(r, t, cx, true))));
   }
 
@@ -1087,27 +1423,55 @@ export default class TawFleet extends View {
       .on_click((e, cx) => { cx.stop_propagation(); if (!off) onClick(e, cx); }).child(label);
   }
 
-  // actionsOf: every action that acts on one site, in its group, with its
-  // key; one that can't run now is dimmed and says why.
+  // actionsOf: every action that acts on one site, in its group, each a chip
+  // with its key; one that can't run now is dimmed and says why.
   actionsOf(r, t) {
     const id = (x) => `tf-act-${x}-${r.key}`;
-    return GROUPS.filter((g) => g !== "App").map((g) => v_flex().gap(4)
+    return GROUPS.filter((g) => g !== "App").map((g) => v_flex().gap(5)
       .child(div().text_size(10.5).text_color(t.dim).child(g))
-      .child(h_flex().gap(5).flex_wrap().children(ACTIONS.filter((a) => a.group === g && !a.fleet).map((a, i) => {
-        const label = titleOf(a, r);
-        return this.button(id(a.key || `${g}-${i}`), a.key ? `${label}  ${a.key}` : label, t, a.tip, (_e, cx) => this.act(a, r, cx), a.off?.(r) ?? "");
-      }))));
+      .child(h_flex().gap(5).flex_wrap().children(ACTIONS.filter((a) => a.group === g && !a.fleet).map((a, i) =>
+        this.chip(id(a.key || `${g}-${i}`), titleOf(a, r), a.key, t, a.tip, (_e, cx) => this.act(a, r, cx), a.off?.(r) ?? "")))));
   }
 
-  // details: the site, its theme, production, feedback, findings and notes,
-  // with everything that can be done from here.
-  details(r, t, cx, inline = false) {
-    const { site: s, theme: th, fleet: f } = r;
+  // chip is an action's button with its key beside the name.
+  chip(id, label, key, t, tip, onClick, off = "") {
+    return h_flex().id(id).flex_none().gap(6).items_center().pl(8).pr(key ? 4 : 8).h(24).rounded(6).border_1().border_color(t.input).bg(t.raised)
+      .text_size(11.5).text_color(off ? t.dim : t.foreground).tooltip(off ? `${tip}. Not now: ${off}` : tip)
+      .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .on_click((e, cx) => { cx.stop_propagation(); if (!off) onClick(e, cx); })
+      .child(div().child(label))
+      .when(Boolean(key), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.hover).text_size(10.5).text_color(t.muted).child(key)));
+  }
+
+  // details: the site, its theme, git, production, feedback, findings and
+  // notes, each a card of its own, with everything that can be done from here.
+  details(r, t, cx, inline = false, pair = true) {
+    const { site: s, theme: th, fleet: f, eco } = r;
     const id = (x) => `tf-${x}-${r.key}`;
-    const section = (title) => div().pt(4).text_size(11).font_semibold().text_color(t.dim).child(title);
+    const icon = (name, color, size = 13) => svg(`mods/taw-fleet/${name}.svg`).size(size).flex_none().text_color(color);
+    const pill = (text, color) => h_flex().flex_none().h(18).px(7).items_center().rounded(9).border_1().border_color(color).text_size(10.5).text_color(color).child(text);
+    // card is one part of the details; its heading folds and unfolds it (the
+    // badge still shows the state), and a fold holds for every site.
+    const card = (key, name, title, badge, kids) => {
+      const shut = this.folded.has(key);
+      return v_flex().id(id(`card-${key}`)).gap(6).px(10).py(shut ? 6 : 8).rounded(9).border_1().border_color(t.border).bg(t.chrome)
+        .child(h_flex().id(id(`fold-${key}`)).gap(7).items_center().h(22).mx(-4).px(4).rounded(6).cursor_pointer()
+          .hover((s) => s.bg(t.hover)).tooltip(shut ? `Show ${title.toLowerCase()}` : `Fold ${title.toLowerCase()}`)
+          .on_click((_e, cx) => { shut ? this.folded.delete(key) : this.folded.add(key); cx.stop_propagation(); cx.notify(); })
+          .child(icon(name, t.muted))
+          .child(div().flex_1().min_w(0).text_size(10.5).font_semibold().text_color(t.muted).child(title))
+          .when(Boolean(badge), (el) => el.child(badge))
+          .child(icon(shut ? "tool-unfold" : "tool-fold", t.dim, 12)))
+        .when(!shut, (el) => el.children(kids.filter(Boolean)));
+    };
     const line = (label, value, color) => h_flex().gap(8).text_size(12)
-      .child(div().w(70).flex_none().text_color(t.dim).child(label))
+      .child(div().w(64).flex_none().text_color(t.dim).child(label))
       .child(div().flex_1().min_w(0).truncate().text_color(color ?? t.foreground).child(value || "—"));
+    // Side by side (pair), a card's label sits above its value.
+    const stack = (label, value, color) => v_flex().gap(1).min_w(0)
+      .child(div().text_size(10.5).text_color(t.dim).child(label))
+      .child(div().text_size(12).truncate().text_color(color ?? t.foreground).child(value || "—"));
+    const ln = pair && !eco ? stack : line; // a scaffold's Local card has the whole width
     const live = f.live[s.slug];
     const fb = f.feedback[s.slug];
     const finds = (f.findings[s.slug] ?? []).filter((x) => !th || !x.theme || x.theme === th.dir);
@@ -1115,63 +1479,92 @@ export default class TawFleet extends View {
     const git = th?.git;
     const prs = prsOf(r);
     const busy = this.busy[`${f.key}/${s.slug}`];
-    const quick = h_flex().gap(6).flex_wrap()
-      .child(this.button(id("claude"), "Claude here", t, "Claude Code in this theme's folder (c)", (_e, cx) => this.act(BY_KEY.get("c"), r, cx)))
-      .child(this.button(id("editor"), "Editor", t, "Open the theme in your editor (e)", (_e, cx) => this.act(BY_KEY.get("e"), r, cx)))
-      .when(Boolean(git?.repo), (el) => el.child(this.button(id("repo"), "Repo", t, "The repository on GitHub (g)", (_e, cx) => this.act(BY_KEY.get("g"), r, cx))))
-      .child(this.button(id("site"), "Site", t, `${s.url} in your browser (b)`, (_e, cx) => this.act(BY_KEY.get("b"), r, cx)));
-    return v_flex().gap(6).min_w(0)
-      .when(!inline, (el) => el.child(div().text_size(14).font_semibold().truncate().child(s.name || s.slug)))
-      .child(quick)
-      .when(Boolean(busy), (el) => el.child(div().text_size(12).text_color(t.working).child(`◌ ${busy}`)))
-      .when(this.skillsFor === r.key && Boolean(this.skillFilter), (el) => el.child(this.skillsPanel(r, t)))
-      .child(section("⌂ LOCAL"))
-      .child(line("site", `${s.url ?? ""}  ${s.status ?? ""}`, s.status === "running" ? t.done : t.muted))
-      .child(line("folder", tilde(s.path)))
-      .child(line("PHP", s.php_version))
-      .child(h_flex().id(id("tags")).gap(8).text_size(12).cursor_pointer().on_click((_e, cx) => this.tagsFocus(r, cx)).tooltip("Edit the tags (T)")
-        .child(div().w(70).flex_none().text_color(t.dim).child("tags"))
-        .child(div().flex_1().min_w(0).truncate().text_color(s.tags?.length ? t.foreground : t.dim).child(s.tags?.length ? s.tags.map((x) => `#${x}`).join(" ") : "none (T adds some)")))
-      .when(this.tagging === r.key && Boolean(this.tags), (el) => el
-        .child(Input.new(this.tags).h(30).px(8).rounded(7).border_1().border_color(this.typing === "tags" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground))
-        .child(h_flex().gap(5).flex_wrap().children(this.fleetTags(f).filter((x) => !this.tags.value().split(/[\s,]+/).includes(x)).map((x) =>
+    const running = s.status === "running";
+    const worst = finds.some((x) => x.severity === "error") ? t.blocked : finds.some((x) => x.severity === "warn") ? t.working : t.dim;
+    const tool = (key, name) => {
+      const a = BY_KEY.get(key);
+      return this.tool(id(`tool-${key}`), name, `${titleOf(a, r)} (${key}): ${a.tip}`, a.off?.(r) ?? "", t, (_e, cx) => this.act(a, r, cx));
+    };
+    const gap = () => div().w(1).h(16).mx(4).flex_none().bg(t.border);
+    const toolbar = h_flex().gap(2).items_center().flex_wrap()
+      .child(tool("c", "tool-claude")).child(tool("a", "tool-skill")).child(gap())
+      .child(tool("e", "tool-editor")).child(tool("f", "tool-finder")).child(tool("t", "tool-terminal")).child(gap())
+      .child(tool("b", "tool-site")).child(tool("B", "tool-admin")).child(tool("P", "tool-production")).child(tool("g", "tool-repo"));
+    const liveText = !live ? "" : live.error ? "down" : live.verified ? "verified" : live.reachable ? "not verified" : "";
+    const liveColor = !live ? t.dim : live.error ? t.blocked : live.verified ? t.done : t.working;
+    const localCard = card("local", "sec-local", "LOCAL", null, [
+        ln("site", s.url, running ? t.done : t.muted),
+        ln("folder", tilde(s.path)),
+        ln("PHP", s.php_version),
+        (ln === stack ? v_flex().gap(3) : h_flex().gap(8)).id(id("tags")).text_size(12).cursor_pointer().on_click((_e, cx) => this.tagsFocus(r, cx)).tooltip("Edit the tags (T)")
+          .child(div().flex_none().text_color(t.dim).when(ln === stack, (el) => el.text_size(10.5)).when(ln !== stack, (el) => el.w(64)).child("tags"))
+          .child(h_flex().flex_1().min_w(0).gap(4).flex_wrap().children(s.tags?.length
+            ? s.tags.map((x) => div().px(6).rounded(9).bg(t.hover).text_size(11).text_color(t.foreground).child(`#${x}`))
+            : [div().text_color(t.dim).child("none (T adds some)")])),
+        this.tagging === r.key && this.tags ? Input.new(this.tags).h(30).px(8).rounded(7).border_1().border_color(this.typing === "tags" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground) : null,
+        this.tagging === r.key && this.tags ? h_flex().gap(5).flex_wrap().children(this.fleetTags(f).filter((x) => !this.tags.value().split(/[\s,]+/).includes(x)).map((x) =>
           this.button(id(`tag-${x}`), `+ ${x}`, t, `Add ${x}`, (_e, cx) => {
             const v = this.tags.value().trim();
             this.tags.set_value(v ? `${v} ${x}` : x);
             this.tags.focus();
             cx.notify();
-          })))))
-      .when(Boolean(th), (el) => el
-        .child(section("◧ THEME"))
-        .child(line("theme", `${th.dir}  ${th.kind ?? ""}`))
-        .child(line("taw/core", `${short(th.core?.installed)}${th.core?.behind ? `  ▲ ${short(th.core.latest)}` : "  (latest)"}`, th.core?.behind ? t.working : null))
-        .child(line("git", git ? `${git.branch ?? "detached"}${git.dirty ? `  ±${git.dirty}` : ""}${git.upstream ? `  tracking ${git.upstream}` : "  no upstream"}` : ""))
-        .child(line("repo", git?.repo ? `${git.repo.host}/${git.repo.owner}/${git.repo.name}` : ""))
-        .child(line("commit", git?.last_commit ? `last ${ago(git.last_commit)}` : ""))
-        .children(prs.map((pr, i) => h_flex().id(id(`pr-${i}`)).gap(8).text_size(12)
-          .child(div().w(70).flex_none().text_color(t.dim).child(i ? "" : "pull req."))
-          .child(div().flex_1().min_w(0).truncate().text_color(pr.checks === "failing" ? t.blocked : t.working).tooltip(pr.url).child(`#${pr.number} ${pr.title}  (${pr.checks})`)))))
-      .child(section("◎ LIVE"))
-      .child(live ? line("production", `${live.url}  ${live.error ? live.error : live.verified ? "verified" : live.reachable ? "not verified" : ""}`,
-          live.error ? t.blocked : live.verified ? t.done : t.working) : line("production", "none set"))
-      .when(Boolean(live && !live.error), (el) => el.child(line("versions", [live.wp_version && `WordPress ${live.wp_version}`, live.php_version && `PHP ${live.php_version}`, live.taw_core_version && `taw/core ${live.taw_core_version}`].filter(Boolean).join("  ·  "))))
-      .when(Boolean(live?.checked_at), (el) => el.child(line("checked", ago(live.checked_at))))
-      .child(section("✉ FEEDBACK"))
-      .child(fb ? line("comments", fb.error ? fb.error : `${fb.open} open${fb.oldest_at ? `, the oldest ${ago(fb.oldest_at)}` : ""}`, fb.error ? t.blocked : fb.open ? t.working : null)
-        : line("comments", "no BugSmash project"))
-      .when(finds.length > 0, (el) => el.child(section("⚑ FINDINGS")).children(finds.map((x, i) => v_flex().id(id(`find-${i}`)).gap(1).text_size(12)
-        .child(h_flex().gap(6).child(div().flex_none().text_color(x.severity === "error" ? t.blocked : x.severity === "warn" ? t.working : t.dim).child(x.severity === "info" ? "•" : "▲"))
+          }))) : null,
+      ]);
+    const liveCard = card("live", "sec-live", "PRODUCTION", live ? pill(liveText || "unknown", liveColor) : null, [
+        live ? ln("site", live.url, live.error ? t.blocked : null) : ln("site", "none set", t.dim),
+        live?.error ? ln("error", live.error, t.blocked) : null,
+        live && !live.error ? ln("versions", [live.wp_version && `WordPress ${live.wp_version}`, live.php_version && `PHP ${live.php_version}`].filter(Boolean).join("  ·  ")) : null,
+        live && !live.error && live.taw_core_version ? ln("taw/core", live.taw_core_version) : null,
+        live?.checked_at ? ln("checked", ago(live.checked_at), t.muted) : null,
+      ]);
+    return v_flex().gap(10).min_w(0)
+      .when(!inline, (el) => el.child(v_flex().gap(3)
+        .child(h_flex().gap(8).items_center()
+          .child(div().flex_1().min_w(0).text_size(15).font_semibold().truncate().child(eco ? th.dir : s.name || s.slug))
+          .when(eco, (el) => el.child(pill("◆ TAW ecosystem", t.accent)))
+          .child(pill(running ? "● running" : "○ halted", running ? t.done : t.dim)))
+        .child(div().text_size(11.5).text_color(t.dim).truncate().child((eco
+          ? ["the scaffold every TAW site is made from", `in ${s.slug}`, f.name]
+          : [s.slug, th && `${th.dir} · ${th.kind ?? ""}`, f.name]).filter(Boolean).join("  ·  ")))))
+      .child(toolbar)
+      .when(Boolean(busy), (el) => el.child(h_flex().gap(6).items_center().text_size(12).text_color(t.working).child(div().child("◌")).child(div().child(busy))))
+      .when(this.skillsFor === r.key && Boolean(this.skillFilter), (el) => el.child(this.skillsPanel(r, t)))
+      // A scaffold has no production site: Local takes the whole width.
+      .child(eco ? localCard
+        : pair ? h_flex().gap(10).items_start().child(div().flex_1().min_w(0).child(localCard)).child(div().flex_1().min_w(0).child(liveCard))
+        : v_flex().gap(10).child(localCard).child(liveCard))
+      .when(Boolean(th), (el) => el.child(card("theme", "sec-theme", "THEME", th.core?.behind ? pill(`▲ ${short(th.core.latest)}`, t.working) : pill("latest", t.done), [
+        line("theme", `${th.dir}  ${th.kind ?? ""}`),
+        line("taw/core", `${short(th.core?.installed)}${th.core?.behind ? `  →  ${short(th.core.latest)}` : ""}`, th.core?.behind ? t.working : null),
+      ])))
+      .when(Boolean(th), (el) => el.child(card("git", "tool-repo", "GIT & GITHUB", prs.length ? pill(`${prs.length} open`, prs.some((p) => p.checks === "failing") ? t.blocked : t.working) : null, [
+        line("branch", git ? `${git.branch ?? "detached"}${git.dirty ? `  ±${git.dirty}` : ""}` : ""),
+        line("tracking", git?.upstream ?? (git ? "no upstream" : ""), git?.upstream ? null : t.dim),
+        line("repo", git?.repo ? `${git.repo.host}/${git.repo.owner}/${git.repo.name}` : ""),
+        line("commit", git?.last_commit ? `last ${ago(git.last_commit)}` : ""),
+        ...prs.map((pr, i) => h_flex().id(id(`pr-${i}`)).gap(8).text_size(12).items_center()
+          .child(div().w(64).flex_none().text_color(t.dim).child(i ? "" : "pull req."))
+          .child(div().flex_none().size(7).rounded(4).bg(pr.checks === "failing" ? t.blocked : pr.checks === "passing" ? t.done : t.working))
+          .child(div().flex_1().min_w(0).truncate().tooltip(`${pr.url} (${pr.checks})`).child(`#${pr.number} ${pr.title}`))),
+      ])))
+      .when(!eco, (el) => el.child(card("feedback", "sec-feedback", "CLIENT FEEDBACK", fb && !fb.error ? pill(`${fb.open} open`, fb.open ? t.working : t.done) : null, [
+        fb ? line("comments", fb.error ? fb.error : fb.open ? `${fb.open} open${fb.oldest_at ? `, the oldest ${ago(fb.oldest_at)}` : ""}` : "all resolved", fb.error ? t.blocked : fb.open ? t.working : null)
+          : line("comments", "no BugSmash project", t.dim),
+      ])))
+      .when(finds.length > 0, (el) => el.child(card("findings", "sec-findings", "FINDINGS", pill(String(finds.length), worst), finds.map((x, i) => v_flex().id(id(`find-${i}`)).gap(2).text_size(12)
+        .child(h_flex().gap(7).items_start()
+          .child(div().flex_none().text_color(x.severity === "error" ? t.blocked : x.severity === "warn" ? t.working : t.dim).child(x.severity === "info" ? "•" : "▲"))
           .child(div().flex_1().min_w(0).child(x.message)))
-        .when(Boolean(x.fix), (el) => el.child(div().pl(14).text_color(t.dim).child(`→ ${x.fix}`))))))
-      .child(section("✎ NOTES"))
-      .when(r.key === this.sel && Boolean(this.note), (el) => el.child(Input.new(this.note).h(30).px(8).rounded(7).border_1()
-        .border_color(this.typing === "note" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground)))
-      .children(notes.error ? [div().text_size(12).text_color(t.blocked).child(notes.error)]
-        : notes.list.length ? notes.list.slice(0, 5).map((n, i) => v_flex().id(id(`note-${i}`)).text_size(12)
-            .child(div().text_color(t.dim).child(`${ago(n.at)} · ${n.by}`)).child(div().child(n.text)))
-        : [div().text_size(12).text_color(t.dim).child(notes.loading ? "…" : "No notes.")])
-      .child(section("▸ ACTIONS"))
-      .children(this.actionsOf(r, t));
+        .when(Boolean(x.fix), (el) => el.child(div().pl(15).text_size(11.5).text_color(t.dim).child(`→ ${x.fix}`)))))))
+      .child(card("notes", "sec-notes", "NOTES", notes.list.length ? pill(String(notes.list.length), t.muted) : null, [
+        r.key === this.sel && this.note ? Input.new(this.note).h(30).px(8).rounded(7).border_1()
+          .border_color(this.typing === "note" ? t.accent : t.input).bg(t.background).text_size(12).text_color(t.foreground) : null,
+        ...(notes.error ? [div().text_size(12).text_color(t.blocked).child(notes.error)]
+          : notes.list.length ? notes.list.slice(0, 5).map((n, i) => v_flex().id(id(`note-${i}`)).gap(2).pl(8).border_l(2).border_color(t.border).text_size(12)
+              .child(div().text_size(11).text_color(t.dim).child(`${ago(n.at)} · ${n.by}`)).child(div().child(n.text)))
+          : [div().text_size(12).text_color(t.dim).child(notes.loading ? "…" : "No notes yet.")]),
+      ]))
+      .child(card("actions", "sec-actions", "ACTIONS", null, this.actionsOf(r, t)));
   }
 
   // skillsPanel is a: the theme's skills, then the fleet's, found by typing.
