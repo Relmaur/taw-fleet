@@ -14,8 +14,8 @@ import (
 func newHerdrCmd(info BuildInfo, d Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "herdr",
-		Short: "The dashboard as a Herdr mod",
-		Long: "taw-fleet ships its dashboard as a mod for Herdr (a terminal workspace app). It shows\n" +
+		Short: "Herdr Integration: the dashboard inside Herdr",
+		Long: "The Herdr Integration puts the dashboard inside Herdr (a terminal workspace app). It shows\n" +
 			"every fleet on this Mac and reads only taw-fleet's --json, so it needs this taw-fleet.",
 	}
 	cmd.AddCommand(newHerdrInstallCmd(info, d))
@@ -27,8 +27,8 @@ func newHerdrInstallCmd(info BuildInfo, d Deps) *cobra.Command {
 	var exe string
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install (or update) the TAW Fleet mod in Herdr",
-		Long: "Copy the TAW Fleet mod into Herdr's mods folder (~/.config/herdr-app/mods/taw-fleet,\n" +
+		Short: "Install (or update) the Herdr Integration",
+		Long: "Copy the Herdr Integration (a Herdr mod) into Herdr's mods folder (~/.config/herdr-app/mods/taw-fleet,\n" +
 			"or $HERDR_APP_HOME/mods/taw-fleet), with install.json naming this taw-fleet. Herdr picks\n" +
 			"it up at once: open it from the command palette (TAW Fleet), or place it in a layout.\n" +
 			"Run it again after upgrading taw-fleet. A file it changes is first copied beside itself\n" +
@@ -56,7 +56,7 @@ func newHerdrInstallCmd(info BuildInfo, d Deps) *cobra.Command {
 				return err
 			}
 			w := cmd.OutOrStdout()
-			msg := fmt.Sprintf("Installed the TAW Fleet mod in %s (%d files).\n", res.Dir, len(res.Files))
+			msg := fmt.Sprintf("Installed the Herdr Integration in %s (%d files).\n", res.Dir, len(res.Files))
 			if n := len(res.Backups); n > 0 {
 				msg += fmt.Sprintf("%d changed; the old copies are beside them: %s\n", n, strings.Join(res.Backups, ", "))
 			}

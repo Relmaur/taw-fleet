@@ -791,9 +791,10 @@ hand-offs and site skills (`hand-off acme`, `comments acme`), the update-all run
 `role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update, work, run). When Herdr
 doesn't answer, the window opens as before. Outside Herdr nothing changes.
 
-### The dashboard as a Herdr mod
+### Herdr Integration
 
-taw-fleet ships its dashboard as a Herdr mod too, and installs it:
+The Herdr Integration puts taw-fleet's dashboard inside Herdr. It ships with taw-fleet, which
+installs it as a Herdr mod:
 
 ```sh
 taw-fleet herdr install           # into Herdr's mods folder (taw-fleet herdr install --where says which)
@@ -1134,8 +1135,8 @@ you, once, with a macOS notification, what changed since the last check:
 | **New comments** | new client comments in the site's BugSmash project |
 | **Update ready to merge** | an update's pull request (`taw/update-…`) passed its checks: `M` merges it |
 
-Clicking a notification opens the dashboard on that site, its details showing: in Herdr's TAW Fleet
-mod when Herdr is running and has it, else the terminal dashboard in a window. Notifications show
+Clicking a notification opens the dashboard on that site, its details showing: in Herdr when
+it is running and has the Herdr Integration, else the terminal dashboard in a window. Notifications show
 taw-fleet's mark on the right. That needs
 `terminal-notifier`, which the Homebrew cask installs; macOS asks once whether it may show
 notifications (System Settings → Notifications → terminal-notifier, Banners). Without it, the

@@ -94,7 +94,7 @@ const RouterPrefix = "TAW Fleet ·"
 // space. ErrNotHere: the mod isn't installed, or Herdr didn't answer.
 func (c Client) ShowSite(ctx context.Context, fleet, site, space string) error {
 	if _, err := os.Stat(filepath.Join(ModDir(c.Paths), "install.json")); err != nil {
-		return fmt.Errorf("%w: the TAW Fleet mod isn't installed", ErrNotHere)
+		return fmt.Errorf("%w: the Herdr Integration isn't installed", ErrNotHere)
 	}
 	app, ok := c.tool("herdr-app")
 	if !ok {

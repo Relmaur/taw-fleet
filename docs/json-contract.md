@@ -65,7 +65,7 @@ taw-fleet --fleet acme-studio list --json
 
 ## Shared with Herdr's desk
 
-The TAW Fleet mod for Herdr keeps two records in Herdr's shared state (`shared` / `setShared`), and
+The Herdr Integration (taw-fleet's Herdr mod) keeps two records in Herdr's shared state (`shared` / `setShared`), and
 other mods (the desk) may read and write them. Their names, shapes and meanings stay as below; a
 change is announced first and noted in the History.
 

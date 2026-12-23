@@ -32,7 +32,7 @@ func TestHerdrInstall(t *testing.T) {
 	if out, err = run(t, p, "herdr", "install"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "Installed the TAW Fleet mod") {
+	if !strings.Contains(out, "Installed the Herdr Integration") {
 		t.Errorf("out = %q", out)
 	}
 	dir := filepath.Join(app, "mods", "taw-fleet")

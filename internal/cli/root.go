@@ -216,7 +216,7 @@ func (d Deps) openWindow(cmd *cobra.Command, g *globals, force bool) bool {
 	return false
 }
 
-// showInHerdr opens the site in Herdr's TAW Fleet mod (in the fleet's
+// showInHerdr opens the site in the Herdr Integration (in the fleet's
 // herdr_space, else the shown space), when Herdr runs and has the mod.
 func (d Deps) showInHerdr(cmd *cobra.Command, g *globals) bool {
 	c := herdr.Client{Paths: d.Paths, Exec: d.Runner}
@@ -261,7 +261,7 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 			// A notification's click, or TAW Fleet.app opened from Finder or Spotlight
 			// (its Info.plist sets AppEnv): no terminal here.
 			if g.site != "" || d.Paths.Getenv(AppEnv) == "1" {
-				// A click with Herdr running opens the site in its TAW Fleet mod.
+				// A click with Herdr running opens the site in the Herdr Integration.
 				if g.site != "" && d.showInHerdr(cmd, g) {
 					return nil
 				}

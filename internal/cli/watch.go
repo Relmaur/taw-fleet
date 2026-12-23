@@ -192,7 +192,7 @@ func newWatchCmd(d Deps, g *globals) *cobra.Command {
 			"  - on the 1st (to the 3rd), last month's report for each production site is ready\n" +
 			"    (taw-fleet report: made then, in ~/TAW Fleet/reports/).\n" +
 			"Each is a macOS notification; clicking it opens the dashboard on that site\n" +
-			"(with terminal-notifier, which the Homebrew cask installs). With the TAW Fleet mod in\n" +
+			"(with terminal-notifier, which the Homebrew cask installs). With the Herdr Integration in\n" +
 			"Herdr (taw-fleet herdr install), each also shows as a Herdr toast. The first check only notes\n" +
 			"what it sees.\n\n" +
 			"taw-fleet watch install runs it in the background every 5 minutes, with this Mac's\n" +
@@ -407,7 +407,7 @@ func newWatchTestCmd(d Deps, g *globals) *cobra.Command {
 		Use:   "test [site]",
 		Short: "Send a notification, to see that they arrive (and where a click goes)",
 		Long: "Sends a test notification, for one site or none, and keeps it with what watch told\n" +
-			"(taw-fleet watch status lists it), so the TAW Fleet mod in Herdr shows it as a toast too.",
+			"(taw-fleet watch status lists it), so the Herdr Integration shows it as a toast too.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := watch.Event{Kind: "test", Title: "Notifications work", Body: "This is how taw-fleet watch tells you something changed. Clicking it opens the dashboard."}
