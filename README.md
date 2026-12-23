@@ -870,6 +870,11 @@ taw-fleet; a mod that meets a newer schema says so instead of guessing. Each fil
 changes is first copied beside itself as `<file>.bak-YYYYMMDD-HHMMSS`; files already the same are
 left alone.
 
+The header says how a refresh is going: what it asks and for how long, **✓ Updated just now**, or
+in amber what couldn't be read (hover for why, click to ask again). What couldn't be read keeps its
+last answer, and a refresh is given up after 90 seconds. When the terminal dashboard or
+`taw-fleet watch` writes a fleet's caches, the Herdr Integration reads them right away.
+
 **Watch alerts show as Herdr toasts**, beside the Mac's notifications: what `taw-fleet watch` tells
 (a failed deploy, a site down, new comments, an update ready…), each toast naming its fleet, red for
 bad news, with taw-fleet's mark. Clicking one shows that site in the dashboard tab already open, or

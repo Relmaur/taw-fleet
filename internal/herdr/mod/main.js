@@ -1,4 +1,4 @@
-// taw-fleet: the TAW Fleet dashboard, as a Herdr mod. It ships with taw-fleet
+// The Herdr Integration: the TAW Fleet dashboard, as a Herdr mod. It ships with taw-fleet
 // (`taw-fleet herdr install`) and reads only taw-fleet's own --json output
 // (schema 1, docs/json-contract.md in taw-fleet): every fleet on this Mac, a
 // section each, its sites as the terminal dashboard shows them. Every read and
@@ -25,6 +25,13 @@ import { exec, hc, run, theme, notify, nextCommand, checking, terminals, spaces,
 
 const SCHEMA = 1;                 // the taw-fleet --json contract this mod reads
 const REFRESH_MS = 5 * 60 * 1000; // a scan reads every theme's git: gently
+const LOAD_LIMIT = 90 * 1000;     // a load longer than this is given up (shown as failed), so "refreshing" never sticks
+const DONE_FLASH = 3000;          // "Updated" stays green this long after a load
+const CACHE_SETTLE = 1500;        // after taw-fleet rewrites its caches, wait this long, then read them once
+const CACHE_TTL = 5 * 60 * 1000;  // taw-fleet reuses an answer this long: quiet loads inside it can't undo a failed ask
+// What taw-fleet says when a service was never set up: nothing to show, not a failure.
+const NOT_SET_UP = /^(no production sites|no signing key|no BugSmash projects linked|no BugSmash API key)/;
+const SPIN = ["◐", "◓", "◑", "◒"]; // a site's busy dot
 const WIDE = 980;                 // a details column beside the list
 const TABLE = 560;                // columns; narrower is a block's cards
 // What a tab taw-fleet opens is for: its label is role=fleet-<kind>, never
@@ -131,6 +138,16 @@ async function text(exe, args) {
 const errText = (e) => String(e?.message ?? e);
 
 const quiet = (p, empty) => p.catch((e) => { if (e instanceof SchemaError) throw e; return empty; });
+
+// asked is a service's answer: {out}, {} when it isn't set up, {why} when it failed.
+const asked = (p) => p.then((out) => ({ out }), (e) => {
+  if (e instanceof SchemaError) throw e;
+  return NOT_SET_UP.test(errText(e)) ? {} : { why: errText(e) };
+});
+
+// allFailed: whether an answer has entries and every one failed. A single
+// site's trouble shows on its row; all of them at once is the service's.
+const allFailed = (entries, bad) => entries.length > 0 && entries.every(bad);
 
 // ---- small helpers -----------------------------------------------------
 
@@ -408,6 +425,14 @@ export default class TawFleet extends View {
     this.fleets = [];      // [{key, name, mark, info, args, sites, findings, live, feedback, prs, error}]
     this.error = null;     // what stops the whole view (schema, no taw-fleet)
     this.loading = false;
+    this.loadAt = 0;       // when the running load started
+    this.loadFresh = false; // the running load asks GitHub, production and BugSmash
+    this.loadGen = 0;      // a given-up load's late answer is dropped
+    this.doneAt = 0;       // the last load that finished well (the green flash)
+    this.failed = null;    // {text, why, at, fresh}: the last load failed, wholly or in part; older data stays shown
+    this.again = false;    // a cache changed while a quiet load ran: read once more after it
+    this.prsMissed = {};   // fleet key → its pull requests couldn't be read: the next load asks
+    this.cacheWatch = new Set(); // cache folders being watched
     this.sel = null;       // a row's key
     this.open = new Set(); // rows showing their details (cards, table)
     this.paneShut = false; // the details pane beside the list folded away (←)
@@ -468,6 +493,15 @@ export default class TawFleet extends View {
       this.load(cx, false);
     });
     cx.timer.every(ALERT_TICK, (cx) => this.alerts(cx));
+    // While a load runs: count the seconds, and give up past LOAD_LIMIT.
+    cx.timer.every(1000, (cx) => {
+      if (this.loading && Date.now() - this.loadAt > LOAD_LIMIT) {
+        this.loadGen++;
+        this.loading = false;
+        this.fail("Refresh failed", `it took longer than ${LOAD_LIMIT / 1000} s`);
+        cx.notify();
+      } else if (this.loading || (this.doneAt && Date.now() - this.doneAt < DONE_FLASH + 1000)) cx.notify();
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -493,16 +527,24 @@ export default class TawFleet extends View {
   // otherwise taw-fleet's caches answer. Pull requests have no cache: they
   // are read on the first load and on fresh ones, and kept in between.
   load(cx, fresh) {
-    if (this.loading || !this.exe) return;
+    if (!this.exe) return;
+    if (this.loading && !(fresh && !this.loadFresh)) return; // a fresh ask may follow a quiet one
+    const gen = ++this.loadGen;
     this.loading = true;
+    this.loadAt = Date.now();
+    this.loadFresh = fresh;
+    this.again = false;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const list = (await tf(this.exe, ["fleets", "--json"], 30000)).fleets ?? [];
+        this.watchCaches(list, cx);
+        const missed = []; // {what, why}: what couldn't be read, its last good read kept
         const offline = fresh ? [] : ["--offline"];
         const fleets = await Promise.all(list.map(async (listed) => {
           const args = listed.args ?? [];
           const key = listed.default ? "default" : listed.name;
+          const last = this.fleets.find((x) => x.key === key);
           const f = { key, name: listed.name, mark: listed.mark ?? "", info: listed, args, sites: [], findings: {}, live: {}, feedback: {}, prs: this.prs[key] ?? {} };
           try {
             // A fleet's own mark, folder and Herdr space come from its own
@@ -517,42 +559,133 @@ export default class TawFleet extends View {
             f.sites = sites.sites ?? [];
             f.scannedAt = sites.scanned_at;
             f.latest = sites.latest ?? {};
-            const wantPRs = fresh || !this.prs[key];
+            const wantPRs = fresh || !this.prs[key] || this.prsMissed[key];
             const [doc, live, fb, prs] = await Promise.all([
-              quiet(tf(this.exe, [...args, "doctor", "--json", "--offline"]), {}),
-              quiet(tf(this.exe, [...args, "live", "--json", ...offline], 60000), {}),
-              quiet(tf(this.exe, [...args, "comments", "--json", ...offline], 60000), {}),
-              wantPRs ? quiet(tf(this.exe, [...args, "prs", "--json"], 60000), null) : null,
+              asked(tf(this.exe, [...args, "doctor", "--json", "--offline"])),
+              asked(tf(this.exe, [...args, "live", "--json", ...offline], 60000)),
+              asked(tf(this.exe, [...args, "comments", "--json", ...offline], 60000)),
+              wantPRs ? asked(tf(this.exe, [...args, "prs", "--json"], 60000)) : null,
             ]);
-            for (const x of doc.findings ?? []) (f.findings[x.site] ??= []).push(x);
-            f.live = live.production ?? {};
-            f.feedback = fb.comments ?? {};
+            if (gen !== this.loadGen) return f; // dropped below: it mustn't touch what's kept
+            const miss = (what, why) => missed.push({ what: list.length > 1 ? `${what} (${f.name})` : what, why });
+            if (doc.why) { miss("findings", doc.why); f.findings = last?.findings ?? {}; }
+            else for (const x of doc.out?.findings ?? []) (f.findings[x.site] ??= []).push(x);
+            f.live = live.why ? last?.live ?? {} : live.out?.production ?? {};
+            if (live.why) miss("production", live.why);
+            else if (allFailed(Object.values(f.live), (p) => !p.reachable)) miss("production", "no site answered");
+            f.feedback = fb.why ? last?.feedback ?? {} : fb.out?.comments ?? {};
+            if (fb.why) miss("BugSmash", fb.why);
+            else if (allFailed(Object.values(f.feedback), (c) => c.error)) miss("BugSmash", Object.values(f.feedback)[0].error);
             if (prs) {
-              f.prs = {};
-              for (const t of prs.themes ?? []) if (t.github) f.prs[`${t.site}/${t.theme}`] = t.github;
-              this.prs[key] = f.prs;
+              const themes = (prs.out?.themes ?? []).filter((t) => t.github);
+              const why = prs.why ?? (allFailed(themes, (t) => t.github.error) ? themes[0].github.error : "");
+              if (why) miss("GitHub", why);
+              this.prsMissed[key] = Boolean(why);
+              if (!prs.why) this.prs[key] = Object.fromEntries(themes.map((t) => [`${t.site}/${t.theme}`, t.github]));
+              f.prs = this.prs[key] ?? {};
             }
           } catch (e) {
             if (e instanceof SchemaError) throw e;
-            f.error = errText(e);
+            missed.push({ what: `${last?.name ?? f.name}'s sites`, why: errText(e) });
+            return { ...(last ?? f), error: errText(e) };
           }
           return f;
         }));
+        if (gen !== this.loadGen) return; // given up on, or overtaken by a fresh ask
         // The current fleet (what taw-fleet picks with no flags) first.
         fleets.sort((a, b) => Number(b.info.current) - Number(a.info.current));
         this.fleets = fleets;
         this.error = null;
-        this.updated = Date.now();
+        if (missed.length) {
+          this.fail(`Not refreshed: ${missed.map((m) => m.what).join(", ")}`, missed.map((m) => `${m.what}: ${m.why}`).join("; "));
+        } else if (!fresh && this.failed?.fresh && Date.now() - this.failed.at < CACHE_TTL) {
+          // Only the saved answers were read: what a fresh ask couldn't get is still missing.
+        } else {
+          this.failed = null;
+          this.updated = this.doneAt = Date.now();
+        }
         const rows = this.rows();
         if (!rows.some((r) => r.key === this.sel)) this.sel = rows[0]?.key ?? null;
         if (this.goto) this.goTo(rows);
       } catch (e) {
-        this.error = errText(e);
+        if (gen !== this.loadGen) return;
+        // With sites already shown, keep them and say the refresh failed;
+        // with nothing shown yet (no taw-fleet, a schema change), the error is the view.
+        if (this.fleets.length && !(e instanceof SchemaError)) this.fail("Refresh failed", errText(e));
+        else this.error = errText(e);
       } finally {
-        this.loading = false;
+        if (gen === this.loadGen) {
+          this.loading = false;
+          if (this.again) this.load(cx, false);
+        }
         cx.notify();
       }
     });
+  }
+
+  // fail notes what the running load couldn't do; what's shown stays.
+  fail(text, why) { this.failed = { text, why, at: Date.now(), fresh: this.loadFresh }; }
+
+  // watchCaches watches every fleet's caches: the terminal dashboard and the
+  // watch ask BugSmash and production and write them there. The default
+  // fleet's are taw-fleet's own, another's under fleets/<name>. Every load
+  // starts the watches that aren't running (no folder yet, one reclaimed).
+  watchCaches(list, cx) {
+    const base = `${home()}/Library/Caches/taw-fleet`;
+    for (const f of list) {
+      const root = f.default ? base : `${base}/fleets/${f.name}`;
+      for (const dir of ["bugsmash", "live", "github"]) this.watchCache(`${root}/${dir}`, cx);
+    }
+  }
+
+  // watchCache reloads (quietly, from the caches) when taw-fleet rewrites a
+  // cache folder: a burst of writes is read once, CACHE_SETTLE after it.
+  watchCache(dir, cx) {
+    if (this.cacheWatch.has(dir)) return;
+    this.cacheWatch.add(dir);
+    cx.spawn(async (cx) => {
+      try {
+        for (;;) {
+          const got = await watchFolder(dir);
+          if (!got.length) break; // cancelled (the copy closed)
+          if (this.loading && this.loadFresh) continue; // its own writes, or older than what it asks for
+          const write = this.lastWrite = {};
+          cx.timer.after(CACHE_SETTLE, (cx) => {
+            if (this.lastWrite !== write) return; // a later write has its own timer
+            if (window()?.visible === false) { this.stale = true; return; }
+            if (this.loading) this.again = true; // it may have read the older answer already
+            else this.load(cx, false);
+          });
+        }
+      } catch (_) {
+        // no such folder yet: the next load tries again
+      } finally {
+        this.cacheWatch.delete(dir);
+      }
+    });
+  }
+
+  // status: the header's right side: refreshing (spinner, seconds, what it
+  // asks), just updated (green), failed (amber, click to retry), or how old.
+  status(t) {
+    const pill = (id, color, icon, text) => h_flex().id(id).flex_none().gap(6).items_center().px(8).py(2).rounded(10)
+      .bg(t.hover).text_size(11.5).text_color(color)
+      .child(icon).child(div().flex_none().child(text));
+    if (this.loading) {
+      const secs = Math.floor((Date.now() - this.loadAt) / 1000);
+      return pill("tf-status", t.accent, svg("mods/taw-fleet/tool-refresh.svg").size(12).flex_none().spin(900),
+        `${this.loadFresh ? "Asking GitHub, production, BugSmash" : "Refreshing"}${secs >= 1 ? ` · ${secs}s` : ""}`)
+        .tooltip(this.loadFresh ? "Reading every site and asking the services again" : "Reading every site and taw-fleet's saved answers");
+    }
+    if (this.failed) {
+      return pill("tf-status", t.working, div().flex_none().child("!"), this.failed.text.slice(0, 80))
+        .tooltip(`${this.failed.why}. Click to try again; the list shows the last good read.`)
+        .cursor_pointer().hover((s) => s.bg(t.border)).on_click((_e, cx) => this.load(cx, true));
+    }
+    if (this.doneAt && Date.now() - this.doneAt < DONE_FLASH) {
+      return pill("tf-status", t.done, div().flex_none().child("✓"), "Updated just now");
+    }
+    return div().flex_none().text_size(11.5).text_color(t.dim).child(this.updated ? ago(new Date(this.updated).toISOString()) : "");
   }
 
   // goTo selects and opens the site a toast's click asked for.
@@ -1180,17 +1313,18 @@ export default class TawFleet extends View {
     // The TAW ecosystem sits at the end of the window, after every fleet: a
     // spacer takes the room the sites leave, as the terminal dashboard's last rows.
     const eco = this.rows().filter((r) => r.eco);
-    const list = v_flex().id("tf-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
+    const list = v_flex().id("tf-list").when(this.loading, (el) => el.loop("opacity", { from: 0.45, to: 0.9, period: 1400 })).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).pb(8)
       .children([
         ...this.fleets.flatMap((f) => [this.fleetHeader(f, mode, t), ...rowsOf(f).filter((r) => !r.eco && this.passes(r)).map((r) => this.card(r, mode, t, cx))]),
         ...(!this.rows().length && this.query() ? [div().px(14).py(10).text_size(12.5).text_color(t.dim).child(`No site matches “${this.query()}”. esc clears the filter.`)] : []),
         ...(eco.length ? [div().id("tf-eco-room").flex_1().min_h(0), this.ecosystemHeader(mode, t), ...eco.map((r) => this.card(r, mode, t, cx))] : []),
       ]);
     const body = this.error ? this.message(this.error, t.blocked)
+      : !this.fleets.length && !this.loading && this.failed ? this.message(`${this.failed.text}: ${this.failed.why}. Click the message above to try again.`, t.working)
       : !this.fleets.length ? this.message(checking() ? "TAW Fleet" : this.loading ? "Reading the fleet…" : "No fleets.", t.dim)
       : mode === "wide" ? h_flex().flex_1().min_h(0).items_start()
           .child(v_flex().flex_1().min_w(0).h_full().child(this.filterBar(mode, t)).child(this.columns(mode, t)).child(list))
-          .child(v_flex().id("tf-detail").w(w >= 1300 ? 440 : 380).flex_none().h_full().overflow_y_scrollbar().border_l(1).border_color(t.border).p(14).gap(12)
+          .child(v_flex().id("tf-detail").when(this.loading, (el) => el.loop("opacity", { from: 0.45, to: 0.9, period: 1400 })).w(w >= 1300 ? 440 : 380).flex_none().h_full().overflow_y_scrollbar().border_l(1).border_color(t.border).p(14).gap(12)
             .child(row ? this.details(row, t, cx) : div().text_color(t.dim).child("Pick a site.")))
       : v_flex().flex_1().min_h(0).child(this.filterBar(mode, t)).when(mode === "table", (el) => el.child(this.columns(mode, t))).child(list);
     return v_flex().id("root").on_size_change((size, cx) => { if (size.width !== this.width) { this.width = size.width; cx.notify(); } })
@@ -1216,11 +1350,12 @@ export default class TawFleet extends View {
       .child(div().flex_shrink(1).min_w(0).truncate().text_size(12).text_color(t.muted).child(facts.join("  ·  ")))
       .child(this.toolbar(t))
       .child(div().flex_1())
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(this.loading ? "reading…" : this.updated ? ago(new Date(this.updated).toISOString()) : ""))
+      .child(this.status(t))
       .when(Boolean(this.roomy), (el) => el.child(this.tool("tf-pane", "tool-panel",
         this.paneShut ? "Show the site's details beside the list (→)" : "Hide the site's details, for a wider list (←)", "", t,
         (_e, cx) => { this.paneShut = !this.paneShut; cx.notify(); })))
-      .child(this.tool("tf-refresh", "tool-refresh", "Refresh: ask GitHub, production and BugSmash again (L)", "", t, (_e, cx) => this.load(cx, true)));
+      .child(this.tool("tf-refresh", "tool-refresh", "Refresh: ask GitHub, production and BugSmash again (L)",
+        this.loading && this.loadFresh ? "already asking" : "", t, (_e, cx) => this.load(cx, true), this.loading));
   }
 
   // toolbar: the fleet's actions as icons beside the summary, after a
@@ -1241,12 +1376,12 @@ export default class TawFleet extends View {
 
   // tool is an icon button, tinted by the theme; one that can't run now is
   // dimmed and its tooltip says why.
-  tool(id, icon, tip, off, t, onClick) {
+  tool(id, icon, tip, off, t, onClick, spinning = false) {
     return h_flex().id(id).flex_none().size(28).rounded(7).items_center().justify_center()
       .text_color(off ? t.dim : t.muted).tooltip(off ? `${tip}. Not now: ${off}` : tip)
       .when(!off, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
       .on_click((e, cx) => { cx.stop_propagation(); if (!off) onClick(e, cx); })
-      .child(svg(`mods/taw-fleet/${icon}.svg`).size(16).flex_none());
+      .child(svg(`mods/taw-fleet/${icon}.svg`).size(16).flex_none().when(spinning, (el) => el.spin(900).text_color(t.accent)));
   }
 
   fleetHeader(f, mode, t) {
@@ -1373,7 +1508,8 @@ export default class TawFleet extends View {
       : div().text_color(fb.error ? t.blocked : fb.open ? t.working : t.dim).tooltip(fb.error || fb.project || "").child(fb.error ? "!" : String(fb.open));
     const dot = div().w(14).flex_none().text_color(busy ? t.working : running ? t.done : t.dim)
       .when(eco, (el) => el.tooltip(`${s.slug} is ${running ? "running" : "halted"} in Local`))
-      .child(busy ? "◌" : eco ? (running ? "◆" : "◇") : running ? "●" : "○");
+      .when(Boolean(busy), (el) => el.frames(SPIN, 150))
+      .when(!busy, (el) => el.child(eco ? (running ? "◆" : "◇") : running ? "●" : "○"));
     // A scaffold goes by its own name; the Local site it lives in comes after.
     const name = div().flex_1().min_w(0).truncate().font_medium().child(eco ? th.dir : s.slug);
     const sub = busy ?? (eco ? [th.version, th.kind, `in ${s.slug}${th.symlink ? " ↗" : ""}`, this.fleets.length > 1 && f.name].filter(Boolean).join("  ·  ")
@@ -1527,7 +1663,7 @@ export default class TawFleet extends View {
           ? ["the scaffold every TAW site is made from", `in ${s.slug}`, f.name]
           : [s.slug, th && `${th.dir} · ${th.kind ?? ""}`, f.name]).filter(Boolean).join("  ·  ")))))
       .child(toolbar)
-      .when(Boolean(busy), (el) => el.child(h_flex().gap(6).items_center().text_size(12).text_color(t.working).child(div().child("◌")).child(div().child(busy))))
+      .when(Boolean(busy), (el) => el.child(h_flex().gap(6).items_center().text_size(12).text_color(t.working).child(div().frames(SPIN, 150)).child(div().child(busy))))
       .when(this.skillsFor === r.key && Boolean(this.skillFilter), (el) => el.child(this.skillsPanel(r, t)))
       // A scaffold has no production site: Local takes the whole width.
       .child(eco ? localCard
