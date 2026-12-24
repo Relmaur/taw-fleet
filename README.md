@@ -8,8 +8,9 @@ browser or the repo on GitHub.
 
 ![taw-fleet dashboard](docs/images/dashboard.png)
 
-> **v1.0.** Stable: the `--json` output and the `doctor` codes are a contract. Docs: the
-> [taw-fleet page](https://github.com/Relmaur/taw-docs/blob/main/taw-fleet.mdx) in taw-docs.
+> **v2.0.** Stable: the `--json` output ([schema 1](docs/json-contract.md)) and the `doctor` codes
+> are a contract. Docs: the [taw-fleet page](https://github.com/Relmaur/taw-docs/blob/main/taw-fleet.mdx)
+> in taw-docs.
 
 ## Install
 
@@ -122,6 +123,7 @@ taw-fleet tag awesome-company retainer es client:awesome   # set a site's tags (
 taw-fleet moved awesome-company "Laravel on Forge"   # the site left WordPress: stop checking and updating it (--clear undoes; asks first)
 taw-fleet open <site>     # theme in your editor (see Shortcuts)
 taw-fleet handoff <site>  # agent prompt for the theme's update (see below)
+taw-fleet skills <site>   # the theme's Claude Code skills (--json); skills <site> <skill>: the first message that starts one
 taw-fleet work <site>     # site, editor, Vite and browser in one go; --stop undoes it
 taw-fleet prs             # open PRs with their CI, and what each theme has deployed
 taw-fleet merge <site>    # merge its PR (--pr N when there are several); deploys production
@@ -136,7 +138,9 @@ taw-fleet version
 ```
 
 Every read command takes `--json` (for scripts and Claude sessions) and `--offline` (don't ask
-GitHub; use the cached newest versions).
+GitHub; use the cached newest versions). Every `--json` output is one object that starts with
+`"schema": 1` and `"fleet"` (the fleet it's about): [the contract](docs/json-contract.md) lists each
+command's fields. A reader should refuse a schema it doesn't know.
 
 ```
  ◆ taw-fleet v1.15.0  ·  ⌂ 8 sites  ·  ◧ 8 TAW themes  ·  ● 5 running  ·  ↑ 8 behind on taw/core       updated just now
@@ -534,6 +538,7 @@ A theme named `taw/gutenberg`, or a block theme (`wordpress-theme` with `theme.j
 | Variable | Effect |
 |---|---|
 | `TAW_FLEET_HOME` | Use another home folder (e.g. a copy of `sites.json` for testing) |
+| `TAW_FLEET_CONFIG` | The fleet's settings file (like `--config`; see [Fleets](#fleets)) |
 | `TAW_FLEET_THEME` | `light` or `dark`: the color palette (default: from `COLORFGBG`, else dark) |
 | `NO_COLOR` | No colors. Piped output and `--json` are never colored. |
 | `GITHUB_TOKEN` / `GH_TOKEN` | Token for the newest-version lookup (else `gh auth token`, else none) |
@@ -704,6 +709,184 @@ words). Six checkpoints, each waiting for you, all the way to a reviewed product
 
 You can stop after any stage ("just build it in Local") and pick up later. Nothing about the project
 goes in the theme.
+
+## Fleets
+
+One Mac can hold more than one fleet: for example your own sites, and a site that belongs with a
+client's other work. A fleet is a settings file and the sites it holds. Each fleet sees only its own
+sites and keeps its own folder, notes, reports, watch state, restore points and companion key pins.
+Local's `sites.json`, the Keychain and `gh` stay shared.
+
+**The default fleet** is `~/.config/taw-fleet/config.toml`, as always, and keeps every folder where it
+was. Its `[fleet]` table is optional:
+
+```toml
+[fleet]
+name = "personal"       # shown in --json ("fleet") and in the dashboard; default "default"
+mark = "🌑"             # shown beside the name (optional)
+herdr_space = "🌑 Personal" # the Herdr space the dashboard mod opens this fleet's tabs in (optional)
+exclude = ["acme-site"] # every Local site but these (folder names)
+```
+
+**Another fleet** has its own settings file, `~/.config/taw-fleet/fleets/<name>.toml`. Keep the file
+in the fleet's own folder and link to it, so a client's settings live with the client's work:
+
+```sh
+ln -s "$HOME/Work/Acme Studio/Fleet/fleet.toml" ~/.config/taw-fleet/fleets/acme-studio.toml
+```
+
+It needs a name (the file's name in `fleets/`) and a folder, and says which sites it holds:
+
+```toml
+[fleet]
+name = "acme-studio"
+mark = "🟢"
+dir = "~/Work/Acme Studio/Fleet" # its fleet folder: CLAUDE.md, .mcp.json, skills, sites/, reports/
+include = ["acme-site"]          # only these Local sites
+
+[sites.acme-site]
+production_url = "https://acme.example"
+```
+
+Use `include` or `exclude`, not both. The folder can't overlap `~/TAW Fleet`. The rest of its state
+goes under `fleets/<name>/` in taw-fleet's cache, data and settings folders.
+
+**One fleet never reads another's settings.** A command reads only its own fleet's file. `fleets`
+lists the others by their file's name; `--fleet <name>` opens `fleets/<name>.toml` and nothing else
+(only a name no file has is looked up in the default fleet's settings).
+
+**Picking a fleet** (the first that applies):
+
+1. `--fleet <name>` or `--config <file>` on the command line;
+2. `$TAW_FLEET_CONFIG`;
+3. the working folder: inside the folder that holds the file a `fleets/<name>.toml` link points to
+   (found from the link alone; a plain file in `fleets/` is picked only by `--fleet`). So Claude
+   working in that fleet's folder stays on it when it runs a plain `taw-fleet` in a shell. Claude
+   Code that taw-fleet starts (hand-offs, the chat, update-all) gets `$TAW_FLEET_CONFIG`, so it
+   stays on the fleet in a theme's folder too;
+4. the default fleet.
+
+```sh
+taw-fleet fleets                              # every fleet: its settings and folder
+taw-fleet --fleet acme-studio list            # one command on another fleet
+taw-fleet --fleet acme-studio init            # write its folder (its .mcp.json starts the server for it)
+taw-fleet --fleet acme-studio watch install   # its own background agent
+```
+
+A site outside the fleet is invisible: no command, MCP tool, report, watch check or update-all sees
+it, and its settings aren't read. Asking for it by name says it belongs to another fleet, and
+nothing more. `create` refuses a site the fleet wouldn't hold. Whatever taw-fleet starts (a new
+window, the chat's MCP server, `deploy setup`, a notification's click, the watch and login agents)
+works on the same fleet, and notifications name it. Claude Code always starts as `claude` from your
+`PATH`, in the theme's folder or the fleet's folder, so an account switcher on `PATH` can pick the
+account by folder; taw-fleet never picks one.
+
+## Inside Herdr
+
+When taw-fleet runs in a [Herdr](https://herdr.app) terminal (`HERDR_ENV=1` or `HC_TERMINAL_ID` set)
+and `herdr-app status` answers, whatever it opens becomes a **tab in the same Herdr space** instead
+of a new terminal window: the chat (`>`, Claude Code in the fleet folder or the theme's folder),
+hand-offs and site skills (`hand-off acme`, `comments acme`), the update-all run (`update all`),
+`work`'s Vite (`vite acme`) and a new dashboard (`taw-fleet`). Each tab's terminal is labelled
+`role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update, work, run). When Herdr
+doesn't answer, the window opens as before. Outside Herdr nothing changes.
+
+### Herdr Integration
+
+The Herdr Integration puts taw-fleet's dashboard inside Herdr. It ships with taw-fleet, which
+installs it as a Herdr mod:
+
+```sh
+taw-fleet herdr install           # into Herdr's mods folder (taw-fleet herdr install --where says which)
+```
+
+Then open it from Herdr's command palette (**TAW Fleet**, group TAW Fleet), or place it in a layout:
+it works as a whole tab and as a narrow block (280–480 px, where each site is a card). It shows every
+fleet on this Mac, each in its own section: the sites and their themes, taw/core (▲ when behind), the
+production site (LIVE), open client comments (FB), git and open pull requests (⇡), the findings, and
+the selected site's details, notes and actions. ↑/↓ (or j/k) move, enter shows a site's details.
+**Filter** with **/** (or click the box above the list): the terminal dashboard's words, `-word`,
+`#tag`, `is:`, `has:`, `kind:` and `core:`; esc clears it. Under the box, chips for the common
+states (running, behind on taw/core, comments, pull requests, findings, uncommitted) and every tag,
+each with how many sites it finds: click one to show only those, shift-click to leave them out. A
+site's tags show on its row too, and a click there filters by that tag.
+←/→ fold and show the details, as the terminal dashboard's arrows fold its groups: the pane
+beside the list in a wide window (the header's panel icon does the same, for a wider list), else
+the selected site's own (each row's chevron too).
+The TAW ecosystem's own themes (the umbrella's taw-theme and taw-gutenberg) come last, at the
+end of the window after every fleet, under a rule and a **TAW ecosystem** heading: they go by their own names (◆ running, ◇ halted, with
+the Local site they live in after), and have no production or client feedback, since they're the
+scaffolds client sites are made from.
+The header sums up the fleet's client sites (sites, running, behind on taw/core) and, beside it, the fleet's actions
+as icons: update all (**U**), a new site (**n**) and Claude in the fleet's folder (**>**). With several
+fleets they act on the selected site's fleet; each icon's tooltip names it. The selected site's details
+start with its own icons (Claude, a skill · editor, Finder, terminal · the site, wp-admin, production,
+the repository), then a card for each part: Local and production (side by side when there's room),
+theme, git & GitHub, client feedback, findings, notes and actions, each with its state at a glance. Click a card's heading to fold it
+(its state still shows); a fold holds as you move from site to site.
+
+**Actions** are the terminal dashboard's, by the same keys, and the details list them all by group
+(one that can't run now is dimmed and says why). Each runs taw-fleet's own command:
+
+- What takes a while runs in a **split below the dashboard**, in the theme's folder: work on it
+  (**w**), update (**u**, **U** for all), merge (**M**), pull content (**C**), publish (**p**) and its
+  undo (**x**), a restore point (**z**), the monthly report (**m**), the scaffold check (**y**, **Y**)
+  and apply (**S**), a new site (**n**), the next setup step (**I**). The split stays when the command
+  ends, with its output and a shell (it runs in your login shell, as Herdr's tabs do); the next
+  action's split takes the place of one that has finished, and goes beside one still running. With the dashboard placed as a block of a layout rather than a tab of its
+  own, these open in a new tab instead. **t** opens a terminal in a new tab.
+- What changes something **asks first in Herdr's confirm dialog**, then runs with `--yes`: update this
+  site, apply the scaffold, merge (when the theme has one pull request), start/stop (**s**), restart
+  (**R**), back to the site's branch (**D**). What has to show you something before you decide asks
+  in its tab instead, after showing it: pull's preview, undo's list, which restore point, which pull
+  request when there are several, update all's list of what it leaves out, publish's review in your
+  browser.
+- Start/stop, restart and the branch switch run in the background; a notification says how it went.
+- Claude Code: **c** in the theme's folder and **>** in the fleet's folder open in the split below
+  the dashboard, like the actions above. A Claude still running there is never replaced: the same
+  folder's gets the keyboard, and for another folder the dashboard asks before opening a second
+  beside it. **A** with the update prompt (`taw-fleet handoff`) and **X** with the resolve-comments
+  prompt (`taw-fleet comments <site> --prompt`) open in a new tab, the prompt as Claude's first message.
+- **e** editor, **f** Finder, **b** (or **o**) the site, **B** wp-admin, **P** production, **g** the
+  repository, **G** its pull requests, **F** the BugSmash comments.
+- **N** writes a note (enter adds it, esc leaves the box). **T** (or **#**) edits the site's tags:
+  type them, or click one the fleet already uses; enter saves them.
+- **a** asks Claude: the theme's skills (and the fleet's), found by typing; enter or a click starts
+  Claude Code on one, with what taw-fleet knows about the site (`taw-fleet skills <site> <skill>`).
+- **I** does the next step of the site's SETUP checklist (`taw-fleet ready`): its action when it has
+  one, the GitHub repository or the deploy setup in a split, the launch report once the site is
+  live, else a notification saying how to do it by hand.
+
+Every tab is labelled `role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update,
+work or run). A fleet's tabs open in the Herdr space its settings name (`herdr_space` under
+`[fleet]`, by the space's name), else in the one shown.
+
+It reads only taw-fleet's `--json` (schema 1, see `docs/json-contract.md`), running taw-fleet with
+each fleet's own `args`, so one fleet's settings never reach another's commands. Every few minutes it
+reads taw-fleet's caches; **L** (or the header's refresh icon, or the palette's *Refresh TAW Fleet*) asks GitHub, production
+and BugSmash again, and **r** reads every fleet again. Pull requests are read when it opens and on
+**L**. Colors come from your Herdr theme. Run `taw-fleet herdr install` again after upgrading
+taw-fleet; a mod that meets a newer schema says so instead of guessing. Each file the install
+changes is first copied beside itself as `<file>.bak-YYYYMMDD-HHMMSS`; files already the same are
+left alone.
+
+The header says how a refresh is going: what it asks and for how long, **✓ Updated just now**, or
+in amber what couldn't be read (hover for why, click to ask again). What couldn't be read keeps its
+last answer, and a refresh is given up after 90 seconds. When the terminal dashboard or
+`taw-fleet watch` writes a fleet's caches, the Herdr Integration reads them right away.
+
+**Watch alerts show as Herdr toasts**, beside the Mac's notifications: what `taw-fleet watch` tells
+(a failed deploy, a site down, new comments, an update ready…), each toast naming its fleet, red for
+bad news, with taw-fleet's mark. Clicking one shows that site in the dashboard tab already open, or
+opens one in the fleet's Herdr space: there is only ever one TAW Fleet tab (the palette's *TAW
+Fleet* brings it forward too). A Mac notification's click does the same while Herdr runs (else
+it opens the terminal dashboard in a window, as before). One
+copy of the mod tells them, however many are open, and nothing twice, even after Herdr restarts;
+news older than 15 minutes is left to the Mac's notification. More than four at once come as the
+newest three and one "N more". `taw-fleet watch test <site>` sends one, to see it arrive.
+
+Other mods can share the alerts and show a site in the dashboard: `docs/json-contract.md`, "Shared
+with Herdr's desk". The terminal dashboard keeps working as it always has.
 
 ## AI apps (MCP)
 
@@ -957,7 +1140,9 @@ you, once, with a macOS notification, what changed since the last check:
 | **New comments** | new client comments in the site's BugSmash project |
 | **Update ready to merge** | an update's pull request (`taw/update-…`) passed its checks: `M` merges it |
 
-Clicking a notification opens the dashboard on that site, its details showing. That needs
+Clicking a notification opens the dashboard on that site, its details showing: in Herdr when
+it is running and has the Herdr Integration, else the terminal dashboard in a window. Notifications show
+taw-fleet's mark on the right. That needs
 `terminal-notifier`, which the Homebrew cask installs; macOS asks once whether it may show
 notifications (System Settings → Notifications → terminal-notifier, Banners). Without it, the
 same notification comes through Script Editor, and clicking it doesn't open the dashboard.
@@ -970,7 +1155,7 @@ the monthly report's uptime.
 ```bash
 taw-fleet watch install            # every 5 minutes, in the background (--every 10m)
 taw-fleet watch status             # on or off, the last check, what it told lately
-taw-fleet watch test awesome-company      # a notification now, to see it arrive and where a click goes
+taw-fleet watch test awesome-company      # a notification now (and a toast in Herdr), to see it arrive and where a click goes
 taw-fleet watch --once             # one check here (--json, --no-notify)
 taw-fleet watch                    # check every 5 minutes in this terminal, until ctrl+c
 taw-fleet watch uninstall          # stop

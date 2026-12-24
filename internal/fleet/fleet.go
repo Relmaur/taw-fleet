@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -62,6 +63,12 @@ type Folder struct {
 	Version  string
 	Settings string // the settings file's path, named in CLAUDE.md
 	Home     string // shortens paths under it to ~
+	// Fleet is the fleet's name and Args what taw-fleet needs to work on it
+	// (--config <file>; none for the default fleet): .mcp.json starts the
+	// server with them, so Claude here only ever sees this fleet.
+	Fleet   string
+	Args    []string
+	Restore string // where the restore points are (DataDir/restore)
 }
 
 // Result is what Write changed.
@@ -146,7 +153,7 @@ func (f Folder) mcpJSON() ([]byte, error) {
 	if servers == nil {
 		servers = map[string]any{}
 	}
-	servers[agent.Server] = map[string]any{"command": f.Exe, "args": []string{"mcp"}}
+	servers[agent.Server] = map[string]any{"command": f.Exe, "args": append(slices.Clone(f.Args), "mcp")}
 	cfg["mcpServers"] = servers
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	return append(b, '\n'), err
@@ -155,6 +162,9 @@ func (f Folder) mcpJSON() ([]byte, error) {
 func (f Folder) claudeMD(sites []Site) string {
 	var b strings.Builder
 	b.WriteString("# TAW Fleet\n\n")
+	if len(f.Args) > 0 {
+		fmt.Fprintf(&b, "**Fleet: %s.** This folder is that fleet's: it holds only the sites its settings name, and taw-fleet's MCP server here is started for it. In a shell, `taw-fleet` picks this fleet by the folder; elsewhere, add `--fleet %s`. Never work on another fleet's sites from here.\n\n", f.Fleet, f.Fleet)
+	}
 	b.WriteString("<!-- Written by taw-fleet")
 	if f.Version != "" {
 		b.WriteString(" " + f.Version)
@@ -192,7 +202,7 @@ so can ` + "`claude`" + ` in a terminal. For one site, work in its theme folder 
 - **Monthly reports:** ` + "`reports/<site>/<month>.{md,html}`" + ` in this folder.
 - **New sites:** ` + "`sites/<slug>/`" + ` in this folder: the brief, the reference and build screenshots, the
   review page (the new-site skill). Never in the theme.
-- **Restore points:** ` + "`~/Library/Application Support/taw-fleet/restore/`" + `. They hold database copies:
+- **Restore points:** ` + "`" + f.restore() + "`" + `. They hold database copies:
   never copy, move or read them into a site, a theme or anything git or a sync reaches. Use
   ` + "`restore_points`" + ` and ` + "`restore_site`" + `.
 - **Keys:** in the macOS Keychain, through taw-fleet (` + "`live key`" + `, ` + "`comments key`" + `, ` + "`wp-remote key`" + `,
@@ -200,6 +210,20 @@ so can ` + "`claude`" + ` in a terminal. For one site, work in its theme folder 
 - **Docs:** ` + "`taw-fleet help`" + `, and the taw-fleet pages of the TAW docs.
 `)
 	return b.String()
+}
+
+func (f Folder) restore() string {
+	if f.Restore == "" {
+		return "~/Library/Application Support/taw-fleet/restore/"
+	}
+	return f.tilde(f.Restore) + "/"
+}
+
+func (f Folder) tilde(path string) string {
+	if f.Home != "" && strings.HasPrefix(path, f.Home+"/") {
+		return "~" + strings.TrimPrefix(path, f.Home)
+	}
+	return path
 }
 
 func (f Folder) settings() string {

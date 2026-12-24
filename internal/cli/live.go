@@ -105,9 +105,9 @@ func newLiveCmd(d Deps, g *globals) *cobra.Command {
 				return err
 			}
 			pr.Logs = logs
-			results := pr.ProbeAll(cmd.Context(), targets, true)
+			results := pr.ProbeAll(cmd.Context(), targets, !g.offline)
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), results)
+				return d.writeJSONAs(cmd.OutOrStdout(), "production", results)
 			}
 			return renderLive(cmd.OutOrStdout(), d.palette(), targets, results, len(args) == 1)
 		},
@@ -129,7 +129,7 @@ func pickTarget(ctx context.Context, d Deps, g *globals, targets []live.Target, 
 	offline.offline = true
 	rep, err := d.scanner(&offline).Run(ctx)
 	if err == nil {
-		if s, err := scan.Resolve(rep.Sites, q); err == nil {
+		if s, err := rep.Resolve(q); err == nil {
 			for _, t := range targets {
 				if t.Slug == s.Slug {
 					return t, nil

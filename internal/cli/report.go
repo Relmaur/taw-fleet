@@ -20,7 +20,6 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/live"
 	"github.com/Relmaur/taw-fleet/internal/pagespeed"
 	"github.com/Relmaur/taw-fleet/internal/report"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/watch"
 )
@@ -227,7 +226,7 @@ func newReportCmd(d Deps, g *globals) *cobra.Command {
 					return errors.New("no production sites: reports are for sites with production_url in the settings")
 				}
 			} else {
-				s, err := scan.Resolve(rep.Sites, args[0])
+				s, err := rep.Resolve(args[0])
 				if err != nil {
 					return err
 				}
@@ -255,9 +254,9 @@ func newReportCmd(d Deps, g *globals) *cobra.Command {
 			}
 			if asJSON {
 				if len(made) == 1 {
-					return writeJSON(cmd.OutOrStdout(), made[0])
+					return d.writeJSON(cmd.OutOrStdout(), made[0])
 				}
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"reports": made})
+				return d.writeJSON(cmd.OutOrStdout(), map[string]any{"reports": made})
 			}
 			return nil
 		},

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/report"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/watch"
 )
@@ -45,12 +45,19 @@ func (d Deps) agent() (watch.Agent, error) {
 
 func (d Deps) notifier() watch.Notifier {
 	n := watch.Notifier{Runner: d.Runner, LookPath: d.Paths.LookPath}
+	if img, err := watch.IconFile(filepath.Join(d.Paths.CacheDir, "notify")); err == nil {
+		n.Image = img
+	}
+	if !d.Paths.Fleet.Default {
+		n.Fleet = d.Paths.Fleet.Name
+	}
 	if exe, err := d.exePath(); err == nil {
+		self := append([]string{exe}, d.Paths.Args()...)
 		n.Open = func(slug string) []string {
 			if slug == "" {
-				return []string{exe}
+				return self
 			}
-			return []string{exe, "--site", slug}
+			return append(slices.Clone(self), "--site", slug)
 		}
 	}
 	return n
@@ -185,7 +192,8 @@ func newWatchCmd(d Deps, g *globals) *cobra.Command {
 			"  - on the 1st (to the 3rd), last month's report for each production site is ready\n" +
 			"    (taw-fleet report: made then, in ~/TAW Fleet/reports/).\n" +
 			"Each is a macOS notification; clicking it opens the dashboard on that site\n" +
-			"(with terminal-notifier, which the Homebrew cask installs). The first check only notes\n" +
+			"(with terminal-notifier, which the Homebrew cask installs). With the Herdr Integration in\n" +
+			"Herdr (taw-fleet herdr install), each also shows as a Herdr toast. The first check only notes\n" +
 			"what it sees.\n\n" +
 			"taw-fleet watch install runs it in the background every 5 minutes, with this Mac's\n" +
 			"login (a launchd agent). taw-fleet watch alone checks every 5 minutes in this\n" +
@@ -205,7 +213,7 @@ func newWatchCmd(d Deps, g *globals) *cobra.Command {
 					if problems == nil {
 						problems = []string{}
 					}
-					if jerr := writeJSON(cmd.OutOrStdout(), map[string]any{"first": first, "events": events, "problems": problems}); jerr != nil {
+					if jerr := d.writeJSON(cmd.OutOrStdout(), map[string]any{"first": first, "events": events, "problems": problems}); jerr != nil {
 						return jerr
 					}
 					return err
@@ -347,7 +355,7 @@ func newWatchStatusCmd(d Deps) *cobra.Command {
 				if recent == nil {
 					recent = []watch.Event{}
 				}
-				return writeJSON(cmd.OutOrStdout(), map[string]any{
+				return d.writeJSON(cmd.OutOrStdout(), map[string]any{
 					"agent": ag, "every_seconds": int(ag.Every.Seconds()), "checked_at": st.Checked,
 					"clickable": clickable, "log": a.Log(), "recent": recent,
 				})
@@ -398,7 +406,9 @@ func newWatchTestCmd(d Deps, g *globals) *cobra.Command {
 	return &cobra.Command{
 		Use:   "test [site]",
 		Short: "Send a notification, to see that they arrive (and where a click goes)",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Sends a test notification, for one site or none, and keeps it with what watch told\n" +
+			"(taw-fleet watch status lists it), so the Herdr Integration shows it as a toast too.",
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e := watch.Event{Kind: "test", Title: "Notifications work", Body: "This is how taw-fleet watch tells you something changed. Clicking it opens the dashboard."}
 			if len(args) == 1 {
@@ -408,12 +418,17 @@ func newWatchTestCmd(d Deps, g *globals) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				s, err := scan.Resolve(rep.Sites, args[0])
+				s, err := rep.Resolve(args[0])
 				if err != nil {
 					return err
 				}
 				e.Site, e.Name = s.Slug, s.Name
 				e.Body = "This is how taw-fleet watch tells you something changed on " + s.Name + ". Clicking it opens the dashboard on it."
+			}
+			// Told like a check's news, so the Herdr mod's toast shows it too.
+			e.At = time.Now()
+			if err := watch.Tell(d.Paths, e); err != nil {
+				return err
 			}
 			n := d.notifier()
 			err := n.Send(cmd.Context(), e)

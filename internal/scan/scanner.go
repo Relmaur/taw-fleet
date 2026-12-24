@@ -2,7 +2,9 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +35,39 @@ type Report struct {
 	ScannedAt time.Time          `json:"scanned_at"`
 	Latest    map[string]string  `json:"latest,omitempty"` // newest releases (see Latest* keys)
 	Errors    []site.SourceError `json:"errors,omitempty"` // a whole source or lookup failed
+
+	// elsewhere: the names of sites another fleet holds (Source.Elsewhere),
+	// so Resolve can say so. Never printed.
+	elsewhere []string
+}
+
+// ErrOtherFleet is the answer for a site another fleet holds. It names
+// neither the site's details nor the fleet.
+var ErrOtherFleet = errors.New("this site belongs to another fleet")
+
+// Resolve finds a site of the report (see the package's Resolve).
+func (r Report) Resolve(q string) (*site.Site, error) {
+	s, err := Resolve(r.Sites, q)
+	if err != nil && r.inOtherFleet(q) {
+		return nil, fmt.Errorf("%s: %w", strings.TrimSpace(q), ErrOtherFleet)
+	}
+	return s, err
+}
+
+// ResolveTheme finds a site of the report and one of its TAW themes (see the
+// package's ResolveTheme).
+func (r Report) ResolveTheme(q, theme string) (*site.Site, site.Theme, error) {
+	s, t, err := ResolveTheme(r.Sites, q, theme)
+	if err != nil && r.inOtherFleet(q) {
+		if _, rerr := Resolve(r.Sites, q); rerr != nil {
+			return nil, site.Theme{}, fmt.Errorf("%s: %w", strings.TrimSpace(q), ErrOtherFleet)
+		}
+	}
+	return s, t, err
+}
+
+func (r Report) inOtherFleet(q string) bool {
+	return slices.Contains(r.elsewhere, strings.ToLower(strings.TrimSpace(q)))
 }
 
 // Scanner runs the sources, then the enrichers.
@@ -64,6 +99,9 @@ func (sc *Scanner) Run(ctx context.Context) (Report, error) {
 			rep.Errors = append(rep.Errors, site.SourceError{Stage: src.Name(), Err: err.Error()})
 		}
 		rep.Sites = append(rep.Sites, sites...)
+		if e, ok := src.(elsewhereSource); ok {
+			rep.elsewhere = append(rep.elsewhere, e.Elsewhere()...)
+		}
 	}
 
 	// Lookups (network) run while the enrichers (disk, git) do.

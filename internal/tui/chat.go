@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -13,6 +14,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Relmaur/taw-fleet/internal/actions"
 	"github.com/Relmaur/taw-fleet/internal/agent"
 )
 
@@ -20,6 +22,10 @@ import (
 // about the whole fleet (from the table) or one site (from its details).
 // Each scope keeps its conversation while the dashboard runs; esc leaves it
 // running.
+
+// chatTabMissedMsg: Herdr didn't open the chat's tab, so the chat opens
+// here, as outside Herdr.
+type chatTabMissedMsg struct{}
 
 type entryKind int
 
@@ -106,6 +112,15 @@ func (m Model) openChat() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		sc, title = agent.ScopeOf(s, t), s.Slug
+	}
+	if open, ctx := m.deps.ChatTab, m.ctx; open != nil && !m.noChatTab {
+		return m, func() tea.Msg {
+			where, err := open(ctx, sc)
+			if errors.Is(err, actions.ErrNoHerdrTab) {
+				return chatTabMissedMsg{}
+			}
+			return actionDoneMsg{msg: "Claude Code is in " + where + " for " + title, err: err}
+		}
 	}
 	k := "fleet"
 	if sc.Site != "" {

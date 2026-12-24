@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Relmaur/taw-fleet/internal/handoff"
+	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/site"
 )
 
@@ -149,11 +150,12 @@ func orDash(s string) string {
 // (like Launch), with the prompt as its first message. kind names the files
 // ("comments" lets the dashboard ask BugSmash again when it exits).
 func (a *Actions) LaunchSkill(ctx context.Context, s site.Site, t site.Theme, kind string, p handoff.Prompt, beside string) (Launched, error) {
-	dir := filepath.Join(a.Paths.CacheDir, "handoff")
+	dir := a.handoffDir()
 	base := fmt.Sprintf("%s-%s-%s", safeName(s.Slug), safeName(kind), a.now().Format("20060102-150405"))
 	ls := LaunchScript{Title: p.Title, Dir: t.RealPath,
 		Prompt: filepath.Join(dir, base+".md"), Done: filepath.Join(dir, base+".done")}
-	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, base+".command"), beside)
+	tab := herdr.Tab{Name: kind + " " + s.Slug, Kind: "handoff", Site: s.Slug}
+	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, base+".command"), beside, tab)
 	if err != nil {
 		return Launched{}, err
 	}

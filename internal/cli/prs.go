@@ -40,7 +40,7 @@ func newPRsCmd(d Deps, g *globals) *cobra.Command {
 				return err
 			}
 			if len(args) == 1 {
-				s, err := scan.Resolve(rep.Sites, args[0])
+				s, err := rep.Resolve(args[0])
 				if err != nil {
 					return err
 				}
@@ -62,7 +62,7 @@ func newPRsCmd(d Deps, g *globals) *cobra.Command {
 				}
 			}
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"themes": entries})
+				return d.writeJSON(cmd.OutOrStdout(), map[string]any{"themes": entries})
 			}
 			p, now := d.palette(), time.Now()
 			var b strings.Builder

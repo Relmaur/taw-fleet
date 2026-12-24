@@ -26,6 +26,14 @@ func main() {
 //nolint:unparam // every return is a failure; success never returns (syscall.Exec)
 func run(args []string) int {
 	p, err := paths.Default()
+	if err == nil && os.Getenv(paths.ConfigEnv) == "" {
+		// In a theme of another fleet's site, work on that fleet.
+		if cwd, cerr := os.Getwd(); cerr == nil {
+			if file := p.FleetByFolder(cwd); file != "" {
+				p, err = p.WithFleet(file)
+			}
+		}
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "taw:", err)
 		return 1

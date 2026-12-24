@@ -1,5 +1,6 @@
-// Package config reads the optional ~/.config/taw-fleet/config.toml. Nothing
-// in it is required: taw-fleet works with no file at all.
+// Package config reads the fleet's optional settings file
+// (~/.config/taw-fleet/config.toml for the default fleet; paths.Fleet.File).
+// Nothing in it is required: taw-fleet works with no file at all.
 package config
 
 import (
@@ -42,6 +43,10 @@ type Config struct {
 	// GitHubOwners are the owner's GitHub accounts and organizations: a
 	// theme whose repository belongs to another one is marked @owner.
 	GitHubOwners []string `toml:"github_owners"`
+
+	// Fleet names the fleet and says which sites it holds (paths.WithFleet
+	// reads it before anything else; here so the file still loads).
+	Fleet paths.FleetSettings `toml:"fleet"`
 }
 
 // Create holds the defaults for new sites. Empty = ask, or Local's choice.
@@ -130,8 +135,13 @@ func CheckGroupBy(g string) error {
 	return fmt.Errorf("group_by %q: use \"tag\", \"kind\", \"production\", \"prefix:<name>\" or \"none\"", g)
 }
 
-// File is the config file's path.
-func File(p paths.Paths) string { return filepath.Join(p.ConfigDir, "config.toml") }
+// File is the fleet's settings file.
+func File(p paths.Paths) string {
+	if p.Fleet.File != "" {
+		return p.Fleet.File
+	}
+	return filepath.Join(p.SettingsDir, "config.toml")
+}
 
 // Load reads the config. A missing file is an empty Config, not an error.
 func Load(p paths.Paths) (Config, error) {
@@ -204,6 +214,15 @@ func Load(p paths.Paths) (Config, error) {
 	}
 	if err := CheckGroupBy(c.GroupBy); err != nil {
 		return c, fmt.Errorf("%s: %w", File(p), err)
+	}
+	if err := c.Fleet.Check(); err != nil {
+		return c, fmt.Errorf("%s: %w", File(p), err)
+	}
+	// A site of another fleet is invisible: its settings aren't read either.
+	for slug := range c.Sites {
+		if !p.Fleet.Has(slug) {
+			delete(c.Sites, slug)
+		}
 	}
 	return c, nil
 }

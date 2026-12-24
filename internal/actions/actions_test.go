@@ -160,7 +160,10 @@ func TestLaunchWritesScriptAndOpensTerminal(t *testing.T) {
 	if b, _ := os.ReadFile(promptFile); string(b) != "# do it\n" {
 		t.Errorf("prompt file = %q", b)
 	}
-	if !strings.Contains(string(script), "cd '"+th.RealPath+"' || exit 1") || !strings.Contains(string(script), "'"+claude+"' -- \"$(cat ") {
+	// claude by name (an account shim on PATH picks the account by folder);
+	// the folder taw-fleet found it in only when PATH has none.
+	if !strings.Contains(string(script), "cd '"+th.RealPath+"' || exit 1") || !strings.Contains(string(script), "\nclaude -- \"$(cat ") ||
+		!strings.Contains(string(script), `command -v claude >/dev/null 2>&1 || PATH="$PATH":'`+filepath.Dir(claude)+"'\n") {
 		t.Errorf("script:\n%s", script)
 	}
 }
@@ -573,5 +576,18 @@ func TestUpdateQuestionFollowsTheThemeKind(t *testing.T) {
 	th.Kind = site.KindGutenberg
 	if q := UpdateQuestion(th, pol); strings.Contains(q, "framework files") || !strings.Contains(q, "migrations, checks, then a pull request") {
 		t.Errorf("block: %q", q)
+	}
+}
+
+// TestLaunchScriptKeepsTheFleet: Claude Code started for a named fleet gets
+// its settings file, so a taw-fleet it runs stays on that fleet.
+func TestLaunchScriptKeepsTheFleet(t *testing.T) {
+	s := LaunchScript{Title: "t", Dir: "/x", Claude: "claude", Prompt: "/p", Done: "/d",
+		Env: []string{"TAW_FLEET_CONFIG=/Users/j/Work/Acme Studio/Fleet/fleet.toml"}}.String()
+	if !strings.Contains(s, "export TAW_FLEET_CONFIG='/Users/j/Work/Acme Studio/Fleet/fleet.toml'\n") {
+		t.Errorf("script:\n%s", s)
+	}
+	if strings.Contains(LaunchScript{Title: "t", Dir: "/x", Claude: "claude", Prompt: "/p", Done: "/d"}.String(), "export") {
+		t.Error("the default fleet exports nothing")
 	}
 }

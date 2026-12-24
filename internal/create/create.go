@@ -205,6 +205,13 @@ func Password(n int) (string, error) {
 // Check refuses a request that collides with what exists: the site folder,
 // or a Local site with the same name or domain.
 func Check(p paths.Paths, r Request) error {
+	// A site this fleet wouldn't hold would vanish once made.
+	if !p.Fleet.Has(r.Slug) {
+		if len(p.Fleet.Include) > 0 {
+			return fmt.Errorf("the %s fleet holds only the sites its settings name: add %q to [fleet] include in %s first", p.Fleet.Name, r.Slug, render.Tilde(p, p.Fleet.File))
+		}
+		return fmt.Errorf("site folder %q belongs to another fleet", r.Slug)
+	}
 	dir := SitePath(p, r.Slug)
 	if _, err := os.Lstat(dir); err == nil {
 		return fmt.Errorf("%s already exists; pick another name or folder", render.Tilde(p, dir))
@@ -253,7 +260,7 @@ type Result struct {
 	URL           string   `json:"url"`
 	AdminURL      string   `json:"admin_url"`
 	AdminUser     string   `json:"admin_user"`
-	AdminPassword string   `json:"admin_password"`
+	AdminPassword string   `json:"admin_password,omitempty"`
 	Kind          Kind     `json:"kind"`
 	ThemeDir      string   `json:"theme_dir"`
 	ThemePath     string   `json:"theme_path"`

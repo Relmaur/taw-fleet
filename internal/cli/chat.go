@@ -12,7 +12,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/agent"
 	"github.com/Relmaur/taw-fleet/internal/mcp"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 )
 
 // chatter starts Claude Code for the dashboard's chat: in the theme's folder
@@ -43,7 +42,7 @@ func (d Deps) chatMCP() (string, error) {
 		return "", err
 	}
 	b, err := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{
-		agent.Server: map[string]any{"command": exe, "args": []string{"mcp"}}}}, "", "  ")
+		agent.Server: map[string]any{"command": exe, "args": append(d.Paths.Args(), "mcp")}}}, "", "  ")
 	if err != nil {
 		return "", err
 	}
@@ -101,7 +100,7 @@ func newChatCmd(d Deps, g *globals) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				s, t, err := scan.ResolveTheme(rep.Sites, args[0], theme)
+				s, t, err := rep.ResolveTheme(args[0], theme)
 				if err != nil {
 					return err
 				}

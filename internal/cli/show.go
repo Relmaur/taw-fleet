@@ -31,7 +31,7 @@ func newShowCmd(d Deps, g *globals) *cobra.Command {
 				d.applyFeedback(cmd.Context(), &rep, false)
 				d.applyRepos(cmd, g, &rep)
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}
@@ -44,7 +44,7 @@ func newShowCmd(d Deps, g *globals) *cobra.Command {
 				if es == nil {
 					es = []notes.Entry{}
 				}
-				return writeJSON(cmd.OutOrStdout(), struct {
+				return d.writeJSON(cmd.OutOrStdout(), struct {
 					Site     site.Site         `json:"site"`
 					Findings []site.Finding    `json:"findings"`
 					Latest   map[string]string `json:"latest,omitempty"`

@@ -22,15 +22,24 @@ type Paths struct {
 	CacheDir     string   // ~/Library/Caches/taw-fleet
 	DataDir      string   // ~/Library/Application Support/taw-fleet: what must outlive a cache (watch's state and history)
 	FleetDir     string   // ~/TAW Fleet: what's made for people (monthly reports)
-	ConfigDir    string   // $XDG_CONFIG_HOME/taw-fleet or ~/.config/taw-fleet
+	ConfigDir    string   // the fleet's own settings-side files (the companion's key pins): SettingsDir, or SettingsDir/fleets/<name>
+	SettingsDir  string   // $XDG_CONFIG_HOME/taw-fleet or ~/.config/taw-fleet: config.toml and fleets/
+	Fleet        Fleet    // the fleet in effect (WithFleet); ForHome gives the default fleet
 	Applications []string // where apps are installed, searched in order
 
 	Getenv   func(string) string
 	LookPath func(string) (string, error)
+
+	// root holds the default fleet's folders, so WithFleet always starts
+	// from them (nil: the fields as they are).
+	root *roots
 }
 
+// roots are the folders a fleet's own are made from.
+type roots struct{ cache, data, config, fleet string }
+
 // Default resolves the paths for the current user. $TAW_FLEET_HOME replaces
-// the home directory when set.
+// the home directory when set; $TAW_FLEET_CONFIG picks the fleet (WithFleet).
 func Default() (Paths, error) {
 	home := os.Getenv(HomeEnv)
 	if home == "" {
@@ -45,7 +54,7 @@ func Default() (Paths, error) {
 	}
 	p := ForHome(home, os.Getenv)
 	p.LookPath = exec.LookPath
-	return p, nil
+	return p.WithFleet(os.Getenv(ConfigEnv))
 }
 
 // ForHome builds the paths under a given home directory. Tests use it with a
@@ -66,9 +75,17 @@ func ForHome(home string, getenv func(string) string) Paths {
 		DataDir:      filepath.Join(home, "Library", "Application Support", "taw-fleet"),
 		FleetDir:     filepath.Join(home, "TAW Fleet"),
 		ConfigDir:    config,
+		SettingsDir:  config,
+		Fleet:        Fleet{Name: DefaultFleetName, File: filepath.Join(config, "config.toml"), Default: true},
 		Applications: []string{"/Applications", filepath.Join(home, "Applications"), "/System/Applications/Utilities"},
 		Getenv:       getenv,
 		LookPath:     func(string) (string, error) { return "", exec.ErrNotFound },
+		root: &roots{
+			cache:  filepath.Join(home, "Library", "Caches", "taw-fleet"),
+			data:   filepath.Join(home, "Library", "Application Support", "taw-fleet"),
+			config: config,
+			fleet:  filepath.Join(home, "TAW Fleet"),
+		},
 	}
 }
 

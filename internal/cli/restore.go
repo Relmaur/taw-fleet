@@ -11,7 +11,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/actions"
 	"github.com/Relmaur/taw-fleet/internal/restore"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 )
 
 func newRestoreCmd(d Deps, g *globals) *cobra.Command {
@@ -42,7 +41,7 @@ func newRestoreCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}
@@ -53,7 +52,7 @@ func newRestoreCmd(d Deps, g *globals) *cobra.Command {
 				if len(args) == 2 {
 					return errors.New("--save makes a new point: name no point")
 				}
-				_, t, err := scan.ResolveTheme(rep.Sites, args[0], theme)
+				_, t, err := rep.ResolveTheme(args[0], theme)
 				if err != nil {
 					return err
 				}
@@ -75,7 +74,7 @@ func newRestoreCmd(d Deps, g *globals) *cobra.Command {
 					if points == nil {
 						points = []restore.Point{}
 					}
-					return writeJSON(out, map[string]any{"site": s.Slug, "keep": st.Keep, "folder": st.Root(), "points": points})
+					return d.writeJSON(out, map[string]any{"site": s.Slug, "keep": st.Keep, "folder": st.Root(), "points": points})
 				}
 				return printPoints(cmd, d, s.Slug, points, st.Keep)
 			}
@@ -83,7 +82,7 @@ func newRestoreCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, t, err := scan.ResolveTheme(rep.Sites, args[0], p.Theme)
+			_, t, err := rep.ResolveTheme(args[0], p.Theme)
 			if err != nil {
 				return fmt.Errorf("%s was saved for the theme %s: %w", p.ID, p.Theme, err)
 			}

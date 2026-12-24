@@ -31,6 +31,11 @@ type LocalSource struct {
 	// Live, when set, gives running states straight from the Local app. If
 	// it fails (Local closed), site-statuses.json is used.
 	Live func(ctx context.Context) (map[string]site.Status, error)
+
+	// elsewhere names the sites the last Sites call left out because they
+	// belong to another fleet (lower case: folder, name, domain), so a
+	// command can say so. Never printed.
+	elsewhere []string
 }
 
 // NewLocalSource returns the Local source for these paths.
@@ -55,9 +60,15 @@ func (l *LocalSource) Sites(ctx context.Context) ([]site.Site, error) {
 	}
 
 	sites := make([]site.Site, 0, len(raws))
+	l.elsewhere = nil
 	for _, r := range raws {
 		if err := ctx.Err(); err != nil {
 			return sites, err
+		}
+		// A site of another fleet is invisible: not listed, checked or read.
+		if r.Path != "" && !l.Paths.Fleet.Has(filepath.Base(r.Path)) {
+			l.elsewhere = append(l.elsewhere, siteNames(filepath.Base(r.Path), r.Name, r.Domain)...)
+			continue
 		}
 		s := site.Site{
 			ID:           r.ID,
@@ -104,6 +115,24 @@ func (l *LocalSource) Sites(ctx context.Context) ([]site.Site, error) {
 		sites = append(sites, s)
 	}
 	return sites, nil
+}
+
+// Elsewhere implements elsewhereSource.
+func (l *LocalSource) Elsewhere() []string { return l.elsewhere }
+
+// elsewhereSource is a Source that leaves out another fleet's sites.
+type elsewhereSource interface{ Elsewhere() []string }
+
+// siteNames are the names a site can be asked for by, lower case.
+func siteNames(slug, name, domain string) []string {
+	out := []string{strings.ToLower(slug)}
+	if name != "" {
+		out = append(out, strings.ToLower(name))
+	}
+	if domain != "" {
+		out = append(out, strings.ToLower(domain), strings.ToLower(strings.TrimSuffix(domain, ".local")))
+	}
+	return out
 }
 
 // DiscoverThemes lists wp-content/themes under a WordPress root. Symlinked

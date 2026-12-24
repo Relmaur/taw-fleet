@@ -58,3 +58,23 @@ func TestWatchInstallUninstall(t *testing.T) {
 		t.Errorf("uninstall again:\n%s", out)
 	}
 }
+
+func TestWatchTestIsToldToo(t *testing.T) {
+	p := fixture(t)
+	if out, err := run(t, p, "watch", "test"); err != nil {
+		t.Fatalf("test: %v\n%s", err, out)
+	}
+	out, err := run(t, p, "watch", "status", "--json")
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	var got struct {
+		Recent []watch.Event `json:"recent"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if len(got.Recent) != 1 || got.Recent[0].Kind != "test" || got.Recent[0].At.IsZero() {
+		t.Errorf("recent = %+v", got.Recent)
+	}
+}

@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Relmaur/taw-fleet/internal/local"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/site"
 )
 
@@ -97,7 +96,7 @@ func newSiteOpCmd(d Deps, g *globals, op local.Op) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}
@@ -155,7 +154,7 @@ func newUnstickCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}
@@ -242,7 +241,7 @@ func newWPCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, err := scan.Resolve(rep.Sites, args[0])
+			s, err := rep.Resolve(args[0])
 			if err != nil {
 				return err
 			}

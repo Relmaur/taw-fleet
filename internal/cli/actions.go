@@ -167,7 +167,7 @@ func newOpenCmd(d Deps, g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			s, t, err := scan.ResolveTheme(rep.Sites, args[0], theme)
+			s, t, err := rep.ResolveTheme(args[0], theme)
 			if err != nil {
 				return err
 			}
@@ -225,7 +225,7 @@ func newHandoffCmd(d Deps, g *globals) *cobra.Command {
 			if all {
 				return runFleet(cmd, d, g, a, rep, launch)
 			}
-			s, t, err := scan.ResolveTheme(rep.Sites, args[0], theme)
+			s, t, err := rep.ResolveTheme(args[0], theme)
 			if err != nil {
 				return err
 			}
@@ -366,6 +366,7 @@ func renderConfig(cmd *cobra.Command, d Deps, a *actions.Actions) error {
 	}
 	b.WriteString("\n " + p.Title("taw-fleet config") + "\n\n")
 	b.WriteString(" " + key.Render("file") + " " + file + "  " + state + "\n")
+	b.WriteString(" " + key.Render("fleet") + " " + fleetLine(d.Paths) + "\n")
 
 	pick := func(apps []string, want string, chosen string, err error) string {
 		var s string

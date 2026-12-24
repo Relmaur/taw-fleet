@@ -17,6 +17,7 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/create"
 	"github.com/Relmaur/taw-fleet/internal/exec"
 	"github.com/Relmaur/taw-fleet/internal/handoff"
+	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/local"
 	"github.com/Relmaur/taw-fleet/internal/paths"
 	"github.com/Relmaur/taw-fleet/internal/site"
@@ -60,11 +61,16 @@ type Actions struct {
 	// CoreLatest asks GitHub for the newest taw-core, skipping the cache, for
 	// an update-all; nil = keep the scan's answer.
 	CoreLatest func(ctx context.Context) (string, error)
+
+	// Herdr opens terminals as Herdr tabs when taw-fleet runs inside Herdr;
+	// nil = always a new terminal window.
+	Herdr *herdr.Client
 }
 
 // New detects the installed apps and returns ready Actions.
 func New(p paths.Paths, r exec.Runner, cfg config.Config) *Actions {
-	return &Actions{Paths: p, Exec: r, Config: cfg, Tools: tools.Detect(p), Now: time.Now, open: tools.Opener{Exec: r}}
+	return &Actions{Paths: p, Exec: r, Config: cfg, Tools: tools.Detect(p), Now: time.Now, open: tools.Opener{Exec: r},
+		Herdr: &herdr.Client{Paths: p, Exec: r}}
 }
 
 // Do runs one shortcut on a theme and says what it did.
@@ -172,6 +178,17 @@ func (a *Actions) Claude() (string, error) {
 	return "", ErrNoClaude
 }
 
+// handoffDir holds the handoff prompts and launchers. Another fleet than
+// the default one keeps them in its own folder (.handoff): the update-all
+// coordinator works there, so its Claude Code runs under that fleet's
+// account, and nothing of that fleet lands in the shared cache.
+func (a *Actions) handoffDir() string {
+	if !a.Paths.Fleet.Default && a.Paths.FleetDir != "" {
+		return filepath.Join(a.Paths.FleetDir, ".handoff")
+	}
+	return filepath.Join(a.Paths.CacheDir, "handoff")
+}
+
 // Launched is a Claude Code window that was opened.
 type Launched struct {
 	Message string
@@ -186,11 +203,12 @@ type Launched struct {
 // Terminal the dashboard window then takes the left half of the screen and
 // Claude's window the right half.
 func (a *Actions) Launch(ctx context.Context, s site.Site, t site.Theme, p handoff.Prompt, beside string) (Launched, error) {
-	dir := filepath.Join(a.Paths.CacheDir, "handoff")
+	dir := a.handoffDir()
 	base := fmt.Sprintf("%s-%s-%s", safeName(s.Slug), safeName(t.Dir), a.now().Format("20060102-150405"))
 	ls := LaunchScript{Title: p.Title, Dir: t.RealPath,
 		Prompt: filepath.Join(dir, base+".md"), Done: filepath.Join(dir, base+".done")}
-	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, base+".command"), beside)
+	tab := herdr.Tab{Name: "hand-off " + s.Slug, Kind: "handoff", Site: s.Slug}
+	used, placed, err := a.launch(ctx, ls, p.Text, filepath.Join(dir, base+".command"), beside, tab)
 	if err != nil {
 		return Launched{}, err
 	}
@@ -204,9 +222,22 @@ func (a *Actions) Launch(ctx context.Context, s site.Site, t site.Theme, p hando
 // launch writes the prompt and the script, and opens a terminal running
 // Claude Code with it, beside the dashboard when beside is its tty. It says
 // which terminal ran it and whether the windows were arranged.
-func (a *Actions) launch(ctx context.Context, ls LaunchScript, prompt, script, beside string) (used string, placed bool, err error) {
+func (a *Actions) launch(ctx context.Context, ls LaunchScript, prompt, script, beside string, tab herdr.Tab) (used string, placed bool, err error) {
 	if ls.Claude, err = a.Claude(); err != nil {
 		return "", false, err
+	}
+	ls.Env = a.Paths.Env()
+	if a.inHerdr() {
+		if err := os.MkdirAll(filepath.Dir(ls.Prompt), 0o700); err != nil {
+			return "", false, err
+		}
+		if err := os.WriteFile(ls.Prompt, []byte(prompt), 0o600); err != nil {
+			return "", false, err
+		}
+		_ = os.Remove(ls.Done)
+		if a.herdrTab(ctx, tab, ls.Dir, script, ls.String()) {
+			return HerdrTab, false, nil
+		}
 	}
 	term, fallback, err := a.scriptTerminal()
 	if err != nil {
@@ -234,6 +265,58 @@ func (a *Actions) launch(ctx context.Context, ls LaunchScript, prompt, script, b
 		return "", false, err
 	}
 	return used, placed, nil
+}
+
+// HerdrTab is where a terminal opened when it went to a Herdr tab.
+const HerdrTab = "a Herdr tab"
+
+// inHerdr reports whether taw-fleet runs inside Herdr (its environment
+// says so): terminals then try a Herdr tab first.
+func (a *Actions) inHerdr() bool { return a.Herdr != nil && a.Herdr.Inside() }
+
+// herdrTab writes script and runs it in a new Herdr tab in folder, labelled
+// with the fleet. False: Herdr didn't take it, so open a window as before.
+func (a *Actions) herdrTab(ctx context.Context, tab herdr.Tab, folder, script, body string) bool {
+	if err := os.MkdirAll(filepath.Dir(script), 0o700); err != nil {
+		return false
+	}
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		return false
+	}
+	tab.Folder, tab.Argv, tab.Fleet, tab.Focus = folder, []string{"/bin/sh", script}, a.Paths.Fleet.Name, true
+	_, err := a.Herdr.Open(ctx, tab)
+	return err == nil
+}
+
+// ErrNoHerdrTab means Herdr didn't open the tab (not inside Herdr, or it
+// didn't answer).
+var ErrNoHerdrTab = errors.New("no tab: Herdr didn't open one")
+
+// ChatTab opens Claude Code in its own Herdr tab, in folder: the fleet's
+// folder for the fleet, a theme's for site. Claude starts as `claude` from
+// PATH, so the account follows the folder.
+func (a *Actions) ChatTab(ctx context.Context, folder, site string) (string, error) {
+	claude, err := a.Claude()
+	if err != nil {
+		return "", err
+	}
+	if !a.inHerdr() {
+		return "", ErrNoHerdrTab
+	}
+	name := "chat"
+	if site != "" {
+		name += " " + site
+	}
+	body := "#!/bin/sh\n# taw-fleet: " + name + "\ncd " + shq(folder) + " || exit 1\n" + exports(a.Paths.Env())
+	if filepath.IsAbs(claude) {
+		body += `command -v claude >/dev/null 2>&1 || PATH="$PATH":` + shq(filepath.Dir(claude)) + "\n"
+	}
+	body += "exec claude\n"
+	script := filepath.Join(a.handoffDir(), "chat-"+safeName(site)+"-"+a.now().Format("20060102-150405")+".command")
+	if !a.herdrTab(ctx, herdr.Tab{Name: name, Kind: "chat", Site: site}, folder, script, body) {
+		return "", ErrNoHerdrTab
+	}
+	return HerdrTab, nil
 }
 
 // Bounds is a window's {left, top, right, bottom} in screen points.
@@ -303,6 +386,7 @@ func (a *Actions) TTY(ctx context.Context) string {
 type LaunchScript struct {
 	Title, Dir, Claude, Prompt string
 	Args                       []string // more claude arguments (--add-dir …), before the prompt
+	Env                        []string // KEY=value exported first (the fleet: $TAW_FLEET_CONFIG)
 	Done                       string   // touched when Claude Code exits
 	Bounds                     Bounds   // where the window goes (Terminal); zero = leave it
 	CloseTerminal              bool     // close the Terminal window after a clean exit
@@ -314,12 +398,24 @@ type LaunchScript struct {
 func (l LaunchScript) String() string {
 	out := "#!/bin/sh\n" +
 		"# taw-fleet handoff: " + strings.ReplaceAll(l.Title, "\n", " ") + "\n" +
-		"cd " + shq(l.Dir) + " || exit 1\n"
+		"cd " + shq(l.Dir) + " || exit 1\n" +
+		exports(l.Env)
 	if l.Bounds != (Bounds{}) {
 		b := l.Bounds
 		out += fmt.Sprintf(`osascript -e "tell application \"Terminal\" to set bounds of (first window whose tty is \"$(tty)\") to {%d, %d, %d, %d}" >/dev/null 2>&1`+"\n", b[0], b[1], b[2], b[3])
 	}
-	out += shq(l.Claude)
+	// Claude Code starts as `claude` from the shell's PATH, never as a
+	// resolved binary: the account follows the folder only when whatever
+	// PATH puts first (an account shim) picks it. The folder taw-fleet found
+	// it in comes last, for a shell whose PATH lacks it.
+	claude := shq(l.Claude)
+	if filepath.Base(l.Claude) == "claude" {
+		if filepath.IsAbs(l.Claude) {
+			out += `command -v claude >/dev/null 2>&1 || PATH="$PATH":` + shq(filepath.Dir(l.Claude)) + "\n"
+		}
+		claude = "claude"
+	}
+	out += claude
 	for _, arg := range l.Args {
 		out += " " + shq(arg)
 	}
@@ -334,6 +430,18 @@ func (l LaunchScript) String() string {
 	return out
 }
 
+// exports is a script's `export KEY='value'` lines, so Claude Code (and any
+// taw-fleet it runs) stays on the fleet that started it.
+func exports(env []string) string {
+	out := ""
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			out += "export " + k + "=" + shq(v) + "\n"
+		}
+	}
+	return out
+}
+
 // closeOwnWindow closes the Terminal window the script runs in. Terminal
 // keeps a window open after its shell exits unless the profile says
 // otherwise.
@@ -344,15 +452,18 @@ const closeOwnWindow = `tty=$(tty)` + "\n" +
 // (which must keep it from opening yet another window). It says which
 // terminal it used.
 func (a *Actions) Window(ctx context.Context, exe string, args []string) (string, error) {
+	dir := filepath.Join(a.Paths.CacheDir, "window")
+	script := filepath.Join(dir, "taw-fleet.command")
+	if a.inHerdr() && a.herdrTab(ctx, herdr.Tab{Name: "taw-fleet", Kind: "run"}, a.Paths.Home, script, WindowScript(exe, args, false)) {
+		return HerdrTab, nil
+	}
 	term, fallback, err := a.scriptTerminal()
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(a.Paths.CacheDir, "window")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	script := filepath.Join(dir, "taw-fleet.command")
 	used := ranIn(term, fallback)
 	if err := os.WriteFile(script, []byte(WindowScript(exe, args, used == "Terminal")), 0o700); err != nil {
 		return "", err

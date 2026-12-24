@@ -10,7 +10,6 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/handoff"
-	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/setup"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/wpremote"
@@ -47,7 +46,7 @@ func newReadyCmd(d Deps, g *globals) *cobra.Command {
 			}
 			sites := rep.Sites
 			if len(args) == 1 {
-				s, err := scan.Resolve(rep.Sites, args[0])
+				s, err := rep.Resolve(args[0])
 				if err != nil {
 					return err
 				}
@@ -80,7 +79,7 @@ func newReadyCmd(d Deps, g *globals) *cobra.Command {
 				if out == nil {
 					out = []readyTheme{}
 				}
-				return writeJSON(cmd.OutOrStdout(), out)
+				return d.writeJSONAs(cmd.OutOrStdout(), "themes", out)
 			}
 			p := d.palette()
 			var b strings.Builder

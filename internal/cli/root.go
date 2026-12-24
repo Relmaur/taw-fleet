@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	osexec "os/exec"
+	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -16,11 +17,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/Relmaur/taw-fleet/internal/actions"
+	"github.com/Relmaur/taw-fleet/internal/agent"
 	"github.com/Relmaur/taw-fleet/internal/bugsmash"
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/doctor"
 	"github.com/Relmaur/taw-fleet/internal/exec"
 	"github.com/Relmaur/taw-fleet/internal/github"
+	"github.com/Relmaur/taw-fleet/internal/herdr"
 	"github.com/Relmaur/taw-fleet/internal/live"
 	"github.com/Relmaur/taw-fleet/internal/local"
 	"github.com/Relmaur/taw-fleet/internal/notes"
@@ -196,7 +199,7 @@ func (d Deps) openWindow(cmd *cobra.Command, g *globals, force bool) bool {
 	}
 	path, err := exe()
 	if err == nil {
-		args := []string{"--window=false", "--in-window"}
+		args := append(d.Paths.Args(), "--window=false", "--in-window")
 		if g.offline {
 			args = append(args, "--offline")
 		}
@@ -211,6 +214,25 @@ func (d Deps) openWindow(cmd *cobra.Command, g *globals, force bool) bool {
 	}
 	_, _ = fmt.Fprintf(d.Err, "Couldn't open a new window (%v); opening the dashboard here.\n", err)
 	return false
+}
+
+// showInHerdr opens the site in the Herdr Integration (in the fleet's
+// herdr_space, else the shown space), when Herdr runs and has the mod.
+func (d Deps) showInHerdr(cmd *cobra.Command, g *globals) bool {
+	c := herdr.Client{Paths: d.Paths, Exec: d.Runner}
+	if !c.Running(cmd.Context()) {
+		return false
+	}
+	key := d.Paths.Fleet.Name
+	if d.Paths.Fleet.Default {
+		key = "default" // the mod's key for the default fleet
+	}
+	if err := c.ShowSite(cmd.Context(), key, g.site, d.Paths.Fleet.HerdrSpace); err != nil {
+		_, _ = fmt.Fprintf(d.Err, "Couldn't open it in Herdr (%v); opening a window.\n", err)
+		return false
+	}
+	_, _ = fmt.Fprintf(d.Out, "Opened %s in Herdr's TAW Fleet.\n", g.site)
+	return true
 }
 
 // AppEnv is set to "1" by TAW Fleet.app's Info.plist (LSEnvironment), which
@@ -239,6 +261,10 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 			// A notification's click, or TAW Fleet.app opened from Finder or Spotlight
 			// (its Info.plist sets AppEnv): no terminal here.
 			if g.site != "" || d.Paths.Getenv(AppEnv) == "1" {
+				// A click with Herdr running opens the site in the Herdr Integration.
+				if g.site != "" && d.showInHerdr(cmd, g) {
+					return nil
+				}
 				if d.openWindow(cmd, g, true) {
 					return nil
 				}
@@ -327,11 +353,25 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 				// needs an *exec.Cmd: the one place the dashboard starts a process itself).
 				ctx := cmd.Context()
 				deps.DeploySetup = func(slug, theme string) *osexec.Cmd {
-					return osexec.CommandContext(ctx, exe, "deploy", "setup", slug, "--theme", theme) //nolint:gosec // taw-fleet itself
+					return osexec.CommandContext(ctx, exe, append(d.Paths.Args(), "deploy", "setup", slug, "--theme", theme)...) //nolint:gosec // taw-fleet itself
 				}
 			}
 			if claude, err := a.Claude(); err == nil {
 				deps.Chat, deps.ChatWrites = d.chatter(claude), chatWrites()
+				if a.Herdr != nil && a.Herdr.Inside() {
+					// Inside Herdr, > opens Claude Code in its own tab: in the
+					// fleet folder, or the theme's folder for a site.
+					deps.ChatTab = func(ctx context.Context, sc agent.Scope) (string, error) {
+						dir := sc.Path
+						if dir == "" {
+							dir = d.Paths.FleetDir
+							if err := os.MkdirAll(dir, 0o755); err != nil {
+								return "", err
+							}
+						}
+						return a.ChatTab(ctx, dir, sc.Site)
+					}
+				}
 				// The fleet folder stays current (after an upgrade, a settings change).
 				if f, _, err := d.writeFleet(info.Version); err == nil {
 					deps.FleetSkills = fleetSkills(f.Dir)
@@ -346,14 +386,15 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 	root.Flags().BoolVar(&g.atLogin, "at-login", false, "")
 	_ = root.Flags().MarkHidden("at-login")
 	root.Flags().StringVar(&g.site, "site", "", "open the dashboard on this site, its details showing")
-	root.PersistentFlags().BoolVar(&g.offline, "offline", false, "don't ask GitHub for the newest versions (use the cache)")
+	root.PersistentFlags().BoolVar(&g.offline, "offline", false, "use the cache: don't ask GitHub for the newest versions, nor production (live) or BugSmash (comments)")
+	addFleetFlags(root)
 	root.SetOut(d.Out)
 	root.SetErr(d.Err)
 	root.AddCommand(newVersionCmd(info), newListCmd(d, g), newTagCmd(d, g), newMovedCmd(d, g), newNotesCmd(d, g), newShowCmd(d, g), newDoctorCmd(d, g),
-		newOpenCmd(d, g), newHandoffCmd(d, g), newConfigCmd(d),
+		newOpenCmd(d, g), newHandoffCmd(d, g), newSkillsCmd(d, g), newConfigCmd(d),
 		newSiteOpCmd(d, g, local.Start), newSiteOpCmd(d, g, local.Stop), newSiteOpCmd(d, g, local.Restart), newUnstickCmd(d, g), newWPRemoteCmd(d, g),
 		newWPCmd(d, g), newSyncCmd(d, g), newUpdateCmd(d, g), newInspectCmd(d, g),
-		newSelfUpdateCmd(info, d), newCreateCmd(d), newLiveCmd(d, g), newWorkCmd(d, g), newPRsCmd(d, g), newMergeCmd(d, g), newPullCmd(d, g), newRefreshCmd(d, g), newCommentsCmd(d, g), newBranchCmd(d, g), newMCPCmd(info, d), newWatchCmd(d, g), newRestoreCmd(d, g), newReportCmd(d, g), newChatCmd(d, g), newInitCmd(info, d), newReadyCmd(d, g), newRepoCmd(d, g), newDeployCmd(d, g), newLaunchReportCmd(d, g), newPublishCmd(d, g))
+		newSelfUpdateCmd(info, d), newCreateCmd(d), newLiveCmd(d, g), newWorkCmd(d, g), newPRsCmd(d, g), newMergeCmd(d, g), newPullCmd(d, g), newRefreshCmd(d, g), newCommentsCmd(d, g), newBranchCmd(d, g), newMCPCmd(info, d), newWatchCmd(d, g), newRestoreCmd(d, g), newReportCmd(d, g), newChatCmd(d, g), newInitCmd(info, d), newReadyCmd(d, g), newRepoCmd(d, g), newDeployCmd(d, g), newLaunchReportCmd(d, g), newPublishCmd(d, g), newFleetsCmd(d), newHerdrCmd(info, d))
 	return root
 }
 
@@ -372,9 +413,19 @@ func newVersionCmd(info BuildInfo) *cobra.Command {
 // Execute runs the CLI and returns the process exit code.
 func Execute(info BuildInfo) int {
 	p, err := paths.Default()
+	if err == nil {
+		cwd, _ := os.Getwd()
+		p, err = SelectFleet(p, os.Args[1:], cwd)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "taw-fleet:", err)
 		return 1
+	}
+	// Every taw-fleet this one starts (a terminal, Claude's MCP server, a
+	// helper) works on the same fleet.
+	for _, kv := range p.Env() {
+		k, v, _ := strings.Cut(kv, "=")
+		_ = os.Setenv(k, v)
 	}
 	dark := style.IsDark(os.Getenv)
 	d := Deps{

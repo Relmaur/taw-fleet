@@ -4,3 +4,6 @@
 *.test
 *.out
 .DS_Store
+
+# Written by Herdr's check (gpui-shell) next to a mod
+/internal/herdr/mod/gpui-kit.d.ts

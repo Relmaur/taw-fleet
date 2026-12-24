@@ -20,6 +20,12 @@ type Notifier struct {
 	// Open is the command a click runs for a site's event ("" = none):
 	// taw-fleet --site <folder>. nil = clicking opens the event's URL.
 	Open func(site string) []string
+	// Fleet names the fleet in every notification ("" = the default fleet:
+	// the title stays "taw-fleet").
+	Fleet string
+	// Image is a picture shown on the notification's right (taw-fleet's
+	// mark, IconFile); "" = none. terminal-notifier only.
+	Image string
 }
 
 // Clickable reports whether clicking a notification opens the dashboard
@@ -62,13 +68,19 @@ func (n Notifier) Send(ctx context.Context, e Event) error {
 
 func (n Notifier) send(ctx context.Context, e Event, clickable bool) error {
 	title, subtitle, message := "taw-fleet", e.Title, e.Body
+	if n.Fleet != "" {
+		title = "taw-fleet · " + n.Fleet
+	}
 	var spec exec.Spec
 	path, err := n.notifier()
 	if clickable && err == nil {
 		args := []string{"-title", title, "-subtitle", subtitle, "-message", escapeFirst(message),
-			"-group", "taw-fleet." + e.Site + "." + e.Kind}
+			"-group", n.group(e)}
 		if e.Loud() {
 			args = append(args, "-sound", "default")
+		}
+		if n.Image != "" {
+			args = append(args, "-contentImage", n.Image)
 		}
 		if n.Open != nil {
 			args = append(args, "-execute", shellLine(n.Open(e.Site)))
@@ -99,6 +111,16 @@ func (n Notifier) send(ctx context.Context, e Event, clickable bool) error {
 		return fmt.Errorf("%s exited %d: %s", spec.Name, res.Code, msg)
 	}
 	return nil
+}
+
+// group is the notification's group: a newer one of the same site and kind
+// replaces it, per fleet.
+func (n Notifier) group(e Event) string {
+	g := "taw-fleet."
+	if n.Fleet != "" {
+		g += n.Fleet + "."
+	}
+	return g + e.Site + "." + e.Kind
 }
 
 // escapeFirst keeps terminal-notifier from reading a message that starts

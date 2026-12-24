@@ -105,7 +105,7 @@ func newDeployProfilesCmd(d Deps) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if asJSON {
-				return writeJSON(cmd.OutOrStdout(), deploy.Profiles)
+				return d.writeJSONAs(cmd.OutOrStdout(), "profiles", deploy.Profiles)
 			}
 			p := d.palette()
 			var b strings.Builder

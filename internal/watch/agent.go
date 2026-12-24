@@ -35,9 +35,18 @@ type Agent struct {
 	Exe    string // the taw-fleet the agent runs: Homebrew's link, so upgrades keep working
 }
 
+// Label is the agent's name in launchd: Label for the default fleet,
+// Label.<fleet> for another one, so each fleet has its own agent.
+func (a Agent) Label() string {
+	if a.Paths.Fleet.Default || a.Paths.Fleet.Name == "" {
+		return Label
+	}
+	return Label + "." + a.Paths.Fleet.Name
+}
+
 // Plist is the agent's file.
 func (a Agent) Plist() string {
-	return filepath.Join(a.Paths.Home, "Library", "LaunchAgents", Label+".plist")
+	return filepath.Join(a.Paths.Home, "Library", "LaunchAgents", a.Label()+".plist")
 }
 
 // Log is where the agent's output goes.
@@ -60,10 +69,10 @@ func (a Agent) Install(ctx context.Context, every time.Duration) error {
 	if err := os.MkdirAll(filepath.Dir(a.Plist()), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(a.Plist(), plist(a.Exe, a.Log(), every), 0o644); err != nil {
+	if err := os.WriteFile(a.Plist(), plist(a.Label(), a.Exe, a.Paths.Args(), a.Log(), every), 0o644); err != nil {
 		return err
 	}
-	_, _ = a.launchctl(ctx, "bootout", a.target()+"/"+Label) // not loaded is fine
+	_, _ = a.launchctl(ctx, "bootout", a.target()+"/"+a.Label()) // not loaded is fine
 	if out, err := a.launchctl(ctx, "bootstrap", a.target(), a.Plist()); err != nil {
 		return fmt.Errorf("launchctl bootstrap: %w%s", err, out)
 	}
@@ -72,7 +81,7 @@ func (a Agent) Install(ctx context.Context, every time.Duration) error {
 
 // Uninstall unloads the agent and removes its file. Not installed is fine.
 func (a Agent) Uninstall(ctx context.Context) error {
-	_, _ = a.launchctl(ctx, "bootout", a.target()+"/"+Label)
+	_, _ = a.launchctl(ctx, "bootout", a.target()+"/"+a.Label())
 	if err := os.Remove(a.Plist()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -97,7 +106,7 @@ func (a Agent) Status(ctx context.Context) AgentStatus {
 	}
 	st.Installed = true
 	st.Program, st.Every = readPlist(data)
-	out, err := a.launchctl(ctx, "print", a.target()+"/"+Label)
+	out, err := a.launchctl(ctx, "print", a.target()+"/"+a.Label())
 	if err == nil {
 		st.Loaded = true
 		if m := lastExit.FindStringSubmatch(out); m != nil {
@@ -125,7 +134,7 @@ func (a Agent) launchctl(ctx context.Context, args ...string) (string, error) {
 
 // plist is the agent's file: taw-fleet watch --once every `every`, and once
 // when it's loaded (at install and at login).
-func plist(exe, log string, every time.Duration) []byte {
+func plist(label, exe string, fleetArgs []string, log string, every time.Duration) []byte {
 	var b bytes.Buffer
 	esc := func(s string) string {
 		var e bytes.Buffer
@@ -137,10 +146,14 @@ func plist(exe, log string, every time.Duration) []byte {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>` + Label + `</string>
+	<string>` + esc(label) + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>` + esc(exe) + `</string>
+		<string>` + esc(exe) + `</string>`)
+	for _, a := range fleetArgs {
+		b.WriteString("\n\t\t<string>" + esc(a) + "</string>")
+	}
+	b.WriteString(`
 		<string>watch</string>
 		<string>--once</string>
 	</array>

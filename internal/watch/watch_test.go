@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -346,5 +347,59 @@ func TestMovedSiteIsQuiet(t *testing.T) {
 	}
 	if _, ok := st.Sites["ls-mxico"]; ok {
 		t.Errorf("a moved site keeps no state: %+v", st.Sites)
+	}
+}
+
+func TestAgentPerFleet(t *testing.T) {
+	home := t.TempDir()
+	base := paths.ForHome(home, nil)
+	file := base.NamedFleetFile("ps")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("[fleet]\nname = \"ps\"\ndir = \"~/Work/PS/Fleet\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := base.WithFleet(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &exec.FakeRunner{}
+	a := Agent{Paths: p, Runner: r, UID: 501, Exe: "/opt/homebrew/bin/taw-fleet"}
+	if a.Label() != Label+".ps" || filepath.Base(a.Plist()) != Label+".ps.plist" {
+		t.Errorf("label %s, plist %s", a.Label(), a.Plist())
+	}
+	if def := (Agent{Paths: base}); def.Label() != Label {
+		t.Errorf("the default fleet's agent keeps its name: %s", def.Label())
+	}
+	if err := a.Install(context.Background(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(a.Plist())
+	want := "<string>/opt/homebrew/bin/taw-fleet</string>\n\t\t<string>--config</string>\n\t\t<string>" + file + "</string>\n\t\t<string>watch</string>"
+	if !strings.Contains(string(b), want) || !strings.Contains(string(b), "<string>"+Label+".ps</string>") {
+		t.Errorf("plist:\n%s", b)
+	}
+	if !strings.HasPrefix(a.Log(), filepath.Join(base.DataDir, "fleets", "ps")) || !strings.HasPrefix(File(p), filepath.Join(base.DataDir, "fleets", "ps")) {
+		t.Errorf("log %s, state %s", a.Log(), File(p))
+	}
+	if prog, _ := readPlist(b); prog != "/opt/homebrew/bin/taw-fleet" {
+		t.Errorf("program = %q", prog)
+	}
+	calls := r.Calls()
+	if last := calls[len(calls)-1]; last.Args[0] != "bootstrap" {
+		t.Errorf("calls = %v", calls)
+	}
+}
+
+func TestNotificationNamesFleet(t *testing.T) {
+	r := &exec.FakeRunner{}
+	n := Notifier{Runner: r, LookPath: func(string) (string, error) { return "/opt/homebrew/bin/terminal-notifier", nil }, Fleet: "ps"}
+	if err := n.Send(context.Background(), Event{Site: "a", Kind: "down", Title: "Down", Body: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(r.Calls()[0].Args, "|")
+	if !strings.Contains(args, "-title|taw-fleet · ps|") || !strings.Contains(args, "-group|taw-fleet.ps.a.down") {
+		t.Errorf("args = %s", args)
 	}
 }
