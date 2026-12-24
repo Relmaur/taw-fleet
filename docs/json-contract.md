@@ -22,8 +22,9 @@ failed command prints one line on stderr (`taw-fleet: …`) and exits non-zero.
 
 The MCP server's tools answer with the same JSON (each tool is the command in the table below).
 
-No key is ever in an output. One exception holds a password: `create --json` prints the new Local
-site's WordPress admin password (`--no-password` leaves it out).
+No key or password is in an output, with one exception you ask for: `create --json --show-password`
+adds the new Local site's WordPress admin password as `admin_password`. Without the flag the field is
+absent, and stderr says how to set a password.
 
 ## Outputs
 
@@ -115,4 +116,4 @@ the current fleet's `herdr_space`) when it opened elsewhere. It never closes the
   list or a map by site moved under a key: `live` → `production`, `comments` → `comments`,
   `comments projects` → `projects`, `deploy profiles` → `profiles`, `publish history` →
   `published`, `ready` → `themes`, `inspect` → `inspect`. Before v2.0.0 there was no `schema`
-  field.
+  field. `create` stopped including `admin_password` unless `--show-password` asks for it.

@@ -16,7 +16,7 @@ import (
 )
 
 func newCreateCmd(d Deps) *cobra.Command {
-	var classic, block, yes, asJSON, noPassword bool
+	var classic, block, yes, asJSON, noPassword, showPassword bool
 	var f createform.Fields
 	cmd := &cobra.Command{
 		Use:   "create [name]",
@@ -29,6 +29,15 @@ func newCreateCmd(d Deps) *cobra.Command {
 		Example: "  taw-fleet create\n  taw-fleet create \"Acme Shop\" --block\n" +
 			"  taw-fleet create \"Acme Shop\" --classic --php 8.2 --admin-user marco --admin-email me@example.com --yes",
 		Args: cobra.MaximumNArgs(1),
+		PreRunE: func(*cobra.Command, []string) error {
+			switch {
+			case showPassword && noPassword:
+				return errors.New("--show-password or --no-password, not both")
+			case showPassword && !asJSON:
+				return errors.New("--show-password goes with --json (without --json, the password is shown once)")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, err := d.actions()
 			if err != nil {
@@ -119,7 +128,13 @@ func newCreateCmd(d Deps) *cobra.Command {
 			if noPassword {
 				hidePassword(&sum)
 			}
-			if asJSON && !noPassword {
+			if asJSON {
+				if !showPassword {
+					hint := dropPassword(&sum)
+					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), hint); err != nil {
+						return err
+					}
+				}
 				return d.writeJSON(out, sum.Report)
 			}
 			return printSummary(cmd, d, sum)
@@ -134,10 +149,29 @@ func newCreateCmd(d Deps) *cobra.Command {
 	cmd.Flags().StringVar(&f.AdminUser, "admin-user", "", "WordPress admin username")
 	cmd.Flags().StringVar(&f.AdminEmail, "admin-email", "", "WordPress admin email")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON (includes the password)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON (without the password: see --show-password)")
+	cmd.Flags().BoolVar(&showPassword, "show-password", false, "with --json, include the admin password")
 	cmd.Flags().BoolVar(&noPassword, "no-password", false, "")
 	_ = cmd.Flags().MarkHidden("no-password") // the MCP tool's: no password in an agent's context
 	return cmd
+}
+
+// passwordHint says how to get into a new site whose password wasn't shown.
+func passwordHint(res create.Result) string {
+	return "password not shown; set one with: taw-fleet wp " + res.Slug + " user update " + res.AdminUser + " --prompt=user_pass"
+}
+
+// dropPassword leaves the admin password out of the JSON result (the field is
+// omitted) and returns the hint to print beside it, on stderr.
+func dropPassword(sum *actions.Summary) string {
+	res, ok := sum.Report.(create.Result)
+	if !ok {
+		sum.Report = nil // never print what can't be checked
+		return "password not shown"
+	}
+	res.AdminPassword = ""
+	sum.Report = res
+	return passwordHint(res)
 }
 
 // hidePassword keeps a new site's admin password out of the summary, for an
@@ -146,7 +180,7 @@ func hidePassword(sum *actions.Summary) {
 	res, _ := sum.Report.(create.Result)
 	for i, l := range sum.Lines {
 		if j := strings.Index(l, " · password "); j >= 0 {
-			sum.Lines[i] = l[:j] + " · password not shown; set one with: taw-fleet wp " + res.Slug + " user update " + res.AdminUser + " --prompt=user_pass"
+			sum.Lines[i] = l[:j] + " · " + passwordHint(res)
 		}
 	}
 	sum.Secret = ""

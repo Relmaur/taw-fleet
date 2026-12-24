@@ -260,7 +260,7 @@ type Result struct {
 	URL           string   `json:"url"`
 	AdminURL      string   `json:"admin_url"`
 	AdminUser     string   `json:"admin_user"`
-	AdminPassword string   `json:"admin_password"`
+	AdminPassword string   `json:"admin_password,omitempty"`
 	Kind          Kind     `json:"kind"`
 	ThemeDir      string   `json:"theme_dir"`
 	ThemePath     string   `json:"theme_path"`
