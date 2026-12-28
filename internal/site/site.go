@@ -328,12 +328,28 @@ type PullRequest struct {
 	Checks     string    `json:"checks"`               // passing | failing | pending | none
 	Conflicted bool      `json:"conflicted,omitempty"` // GitHub says it can't merge cleanly
 	Updated    time.Time `json:"updated_at"`
+	// MergeState is GitHub's own word on merging it (mergeStateStatus, in
+	// lower case: clean, blocked, behind, dirty, unstable, unknown…).
+	MergeState string `json:"merge_state,omitempty"`
+	// Files are the paths it changes (the first 50); ChangedFiles is how many
+	// there are in all.
+	Files        []string `json:"files,omitempty"`
+	ChangedFiles int      `json:"changed_files,omitempty"`
 }
 
+// Blocked reports whether GitHub refuses the merge because of the
+// repository's rules: a required check that never ran, a missing review.
+func (p PullRequest) Blocked() bool { return p.MergeState == "blocked" }
+
 // Ready reports whether the pull request can be merged now: not a draft,
-// no conflict, and CI passed (or there is none).
+// no conflict, CI passed (or there is none), and no rule holding it.
 func (p PullRequest) Ready() bool {
-	return !p.Draft && !p.Conflicted && (p.Checks == ChecksPassing || p.Checks == ChecksNone)
+	return !p.Draft && !p.Conflicted && !p.Blocked() && (p.Checks == ChecksPassing || p.Checks == ChecksNone)
+}
+
+// LockOnly reports whether composer.lock is the only file it changes.
+func (p PullRequest) LockOnly() bool {
+	return p.ChangedFiles == 1 && len(p.Files) == 1 && p.Files[0] == "composer.lock"
 }
 
 // Deploy is the deploy workflow: what production has, and what's on its way.

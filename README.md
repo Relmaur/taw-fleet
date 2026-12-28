@@ -126,6 +126,7 @@ taw-fleet handoff <site>  # agent prompt for the theme's update (see below)
 taw-fleet skills <site>   # the theme's Claude Code skills (--json); skills <site> <skill>: the first message that starts one
 taw-fleet work <site>     # site, editor, Vite and browser in one go; --stop undoes it
 taw-fleet prs             # open PRs with their CI, and what each theme has deployed
+taw-fleet rollout --plan  # which sites can go to the newest taw/core on one approval, and why not the others (only reads)
 taw-fleet merge <site>    # merge its PR (--pr N when there are several); deploys production
 taw-fleet pull <site>     # production content into the Local site (preview, then asks)
 taw-fleet publish <site>  # Local content to production, after the review in the browser; publish undo, publish history
@@ -425,6 +426,7 @@ production_url = "https://awesomecompany.com"
 notes = "Deploys from main."   # included in the handoff prompt
 bugsmash_project = "00000000-0000-4000-8000-000000000000"   # its BugSmash project (taw-fleet comments projects)
 tags = ["retainer", "es", "client:awesome"]   # # in the dashboard, taw-fleet tag; see Tags and groups
+# rollout = false              # keep it out of every `taw-fleet rollout`
 moved_to = "Laravel on Forge"   # only for a site that left WordPress; see Sites that left WordPress
 ```
 
@@ -951,7 +953,7 @@ With a GitHub token (`gh auth login`), the dashboard has two more columns:
 - **PR:** how many pull requests are open, marked `✓` when CI passed, `…` while it runs, `✗` when it failed, `!` for a conflict, `◇` for drafts.
 - **DEPLOY:** `✓` when production has the default branch's newest commit, `↑2` when two commits aren't deployed, `⟳` while CI or the deploy runs, `✗` when the deploy or CI on the default branch failed.
 
-The detail pane lists the pull requests, the deploy, and the commits not deployed yet. "Deployed" is the commit of the last successful run of the theme's deploy workflow (a workflow file named `deploy*`). `doctor` reports `pr.ready`, `pr.failing`, `pr.conflict`, `deploy.failed`, `deploy.blocked` and `deploy.pending`.
+The detail pane lists the pull requests, the deploy, and the commits not deployed yet. "Deployed" is the commit of the last successful run of the theme's deploy workflow (a workflow file named `deploy*`). `doctor` reports `pr.ready`, `pr.failing`, `pr.conflict`, `pr.blocked` (a rule of the repository holds it, such as a required check that never ran), `deploy.failed`, `deploy.blocked` and `deploy.pending`.
 
 `M` merges a pull request:
 - **Asks first:** when there are several, it asks which, then asks again, naming the production site the merge deploys.
@@ -960,6 +962,15 @@ The detail pane lists the pull requests, the deploy, and the commits not deploye
 - **Cleans up:** it deletes the branch. If the local theme is clean and on that branch or the default one, it switches to the default branch and pulls.
 - **Follows the deploy:** the dashboard checks GitHub every 15 seconds and says when production has the merge, or that CI or the deploy failed. Then it re-checks the live site.
 - **Reminds you about the page cache:** while it deploys, the MERGE section says to clear the page cache once production has the merge, not before; then it says to clear it now (Hummingbird, WP Rocket, the host's). A cache cleared during the deploy is rebuilt from the old code. `taw-fleet merge` (which doesn't wait) ends with taw/core's same sentence.
+
+## Rollout plan
+
+`taw-fleet rollout --plan` sorts every client theme for bringing the fleet to the newest taw/core. It only reads: no update, merge or deploy runs.
+- **Safe:** one approval could take it to production. Either its default branch is clean and already deployed, or its update's pull request (`taw/update-…`) is open, passed CI, and changes only `composer.lock`.
+- **Look first:** anything else, each with its reasons: uncommitted work, CI that failed or never ran, a conflict, other work waiting to deploy, no production URL, a `taw.json` that doesn't deliver by pull request.
+- **Duplicates:** the weekly Framework Sync pull request (`framework-sync/auto`) that an update replaces, to close once the update is merged.
+
+It's stricter than `M`, which also merges a pull request with no CI. To keep a site out of every rollout, set `rollout = false` under its `[sites.<folder>]` in the settings.
 
 ## Pull production content
 

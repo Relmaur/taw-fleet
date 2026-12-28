@@ -476,6 +476,8 @@ func GitHubLines(p style.Palette, st *site.RepoState, now time.Time) []Line {
 			state = p.Fg(p.Err).Render("✗ CI failing")
 		case pr.Checks == site.ChecksPending:
 			state = p.Fg(p.Warn).Render("… CI running")
+		case pr.Blocked():
+			state = p.Fg(p.Warn).Render("! blocked by a rule")
 		case pr.Checks == site.ChecksPassing:
 			state = p.Fg(p.OK).Render("✓ CI passed")
 		default:

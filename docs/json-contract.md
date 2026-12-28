@@ -43,6 +43,7 @@ absent, and stderr says how to set a password.
 | `comments [site]` | `comments`: by site folder |
 | `comments projects` | `projects` |
 | `deploy profiles` | `profiles` |
+| `rollout --plan` | `themes`: `site`, `theme`, `lane` (`safe`, `attention`, `current`, `excluded`), `action` (`update`, `merge`), `pull_request`, `head_sha`, `core`, `latest`, `production`, `superseded` (weekly PRs it replaces), `reasons`, `notes` |
 | `publish history <site>` | `published` |
 | `publish <site> --no-review` | the review (`site`, `production`, `groups` of records, `files`, …), or `nothing`; applied: `published`, `lines` |
 | `launch-report <site>` | the report's data, and `report` (the saved page) |

@@ -17,7 +17,8 @@ const graphqlAnswer = `{"data":{
  "r0":{"nameWithOwner":"Relmaur/ls-mexico--theme",
   "defaultBranchRef":{"name":"main","target":{"oid":"ccc","statusCheckRollup":{"state":"PENDING"}}},
   "pullRequests":{"nodes":[
-   {"number":12,"title":"Update taw/core","url":"https://github.com/Relmaur/ls-mexico--theme/pull/12","isDraft":false,"mergeable":"MERGEABLE",
+   {"number":12,"title":"Update taw/core","url":"https://github.com/Relmaur/ls-mexico--theme/pull/12","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
+    "changedFiles":1,"files":{"nodes":[{"path":"composer.lock"}]},
     "updatedAt":"2026-10-08T10:00:00Z","headRefName":"chore/taw-core-1.78.1","headRefOid":"p12","author":{"login":"Relmaur"},
     "headRepository":{"nameWithOwner":"Relmaur/ls-mexico--theme"},
     "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}},
@@ -77,7 +78,7 @@ func TestReposReadsPRsAndDeploys(t *testing.T) {
 		t.Fatalf("PRs = %+v", st.PRs)
 	}
 	p, f := st.PRs[0], st.PRs[1]
-	if p.Number != 12 || p.Checks != site.ChecksPassing || !p.SameRepo || p.Author != "Relmaur" || !p.Ready() {
+	if p.Number != 12 || p.Checks != site.ChecksPassing || !p.SameRepo || p.Author != "Relmaur" || !p.Ready() || p.MergeState != "clean" || !p.LockOnly() {
 		t.Errorf("PR 12 = %+v", p)
 	}
 	if f.Checks != site.ChecksNone || f.SameRepo || !f.Draft || !f.Conflicted || f.Ready() {

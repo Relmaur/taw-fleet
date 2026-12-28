@@ -347,6 +347,8 @@ func checkGitHub(s site.Site, t site.Theme) []site.Finding {
 			out = append(out, f(site.Warn, "pr.failing", name+": CI failed", "open it on GitHub (G) and fix the branch"))
 		case pr.Conflicted:
 			out = append(out, f(site.Warn, "pr.conflict", name+" conflicts with "+st.Default, "merge "+st.Default+" into "+pr.Branch+" and resolve"))
+		case pr.Blocked() && pr.Checks != site.ChecksPending:
+			out = append(out, f(site.Info, "pr.blocked", name+" can't merge: a rule of the repository holds it (a required check that never ran, or a review)", "open it on GitHub (G) to see what it waits for"))
 		case pr.Ready():
 			out = append(out, f(site.Info, "pr.ready", name+" is ready to merge", "M in the dashboard, or taw-fleet merge "+s.Slug))
 		}
