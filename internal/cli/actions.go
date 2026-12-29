@@ -36,6 +36,7 @@ func (d Deps) actions() (*actions.Actions, error) {
 		return pr.Content(ctx, live.Target{Slug: slug, URL: url})
 	}
 	a.Publisher = publisher{d}
+	a.World = world{d: d}
 	return a, nil
 }
 

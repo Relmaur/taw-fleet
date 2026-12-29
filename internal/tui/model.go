@@ -48,6 +48,8 @@ type Actions interface {
 	Launch(ctx context.Context, s site.Site, t site.Theme, p handoff.Prompt, beside string) (actions.Launched, error)
 	PlanFleet(ctx context.Context, sites []site.Site) actions.FleetPlan
 	PlanUpdateAll(ctx context.Context, sites []site.Site) actions.FleetPlan
+	PlanRollout(ctx context.Context, sites []site.Site, only []string) (actions.RolloutPlan, error)
+	RolloutTask(plan actions.RolloutPlan) (actions.Task, error)
 	UpdateAllTask(plan actions.FleetPlan) (actions.Task, error)
 	LaunchFleet(ctx context.Context, plan actions.FleetPlan, findings map[string][]site.Finding, beside string) (actions.Launched, error)
 	SyncTask(s site.Site, t site.Theme, apply bool) (actions.Task, error)
@@ -595,7 +597,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onFeedback(msg)
 
 	case fleetPlannedMsg:
-		return m.fleetPlanned(msg.plan)
+		return m.fleetPlanned(msg)
 
 	case launchedMsg:
 		if msg.err != nil {

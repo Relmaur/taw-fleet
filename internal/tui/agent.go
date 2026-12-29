@@ -79,8 +79,13 @@ func (m Model) agentFinished() (Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// fleetPlannedMsg is the update-all plan, ready to confirm.
-type fleetPlannedMsg struct{ plan actions.FleetPlan }
+// fleetPlannedMsg is what U can do now: take sites to production, or only
+// open their pull requests.
+type fleetPlannedMsg struct {
+	plan    actions.FleetPlan
+	rollout actions.RolloutPlan
+	err     error // why there's no rollout
+}
 
 // planFleet works out which themes an update-all would take (U). It asks
 // GitHub for the newest taw-core, so it runs in the background.
@@ -95,20 +100,44 @@ func (m Model) planFleet() (tea.Model, tea.Cmd) {
 	}
 	a, ctx, sites := m.deps.Actions, m.ctx, m.rep.Sites
 	m.setFlash("Checking which themes need an update…", false)
-	return m, func() tea.Msg { return fleetPlannedMsg{a.PlanUpdateAll(ctx, sites)} }
+	return m, func() tea.Msg {
+		ro, err := a.PlanRollout(ctx, sites, nil)
+		return fleetPlannedMsg{a.PlanUpdateAll(ctx, sites), ro, err}
+	}
 }
 
-// fleetPlanned asks before updating every theme that needs it (U), one
-// after another, with no agent: each as its taw.json says.
-func (m Model) fleetPlanned(p actions.FleetPlan) (tea.Model, tea.Cmd) {
-	if len(p.Themes) == 0 {
-		msg := "Nothing to update: every client TAW theme is current"
-		if left := leftOut(p); left != "" {
-			msg += "; left out: " + left
+// fleetPlanned asks what U should do: the rollout, up to production, or the
+// updates alone, each ending in its pull request. Neither uses an agent.
+func (m Model) fleetPlanned(msg fleetPlannedMsg) (tea.Model, tea.Cmd) {
+	p := msg.plan
+	if len(msg.rollout.Jobs) > 0 {
+		task, err := m.deps.Actions.RolloutTask(msg.rollout)
+		if err != nil {
+			m.setFlash(err.Error(), true)
+			return m, nil
 		}
-		m.setFlash(msg, false)
+		m.confirm = task.Ask + "\n1 Take them to production"
+		m.choices = []func(Model) (tea.Model, tea.Cmd){func(m Model) (tea.Model, tea.Cmd) { return m.startTask(task) }}
+		if len(p.Themes) > 0 {
+			m.confirm += " · 2 Pull requests only"
+			m.choices = append(m.choices, func(m Model) (tea.Model, tea.Cmd) { return m.askUpdateAll(p) })
+		}
 		return m, nil
 	}
+	if len(p.Themes) == 0 {
+		text := "Nothing to update: every client TAW theme is current"
+		if left := leftOut(p); left != "" {
+			text += "; left out: " + left
+		}
+		m.setFlash(text, false)
+		return m, nil
+	}
+	return m.askUpdateAll(p)
+}
+
+// askUpdateAll asks before updating every theme that needs it, one after
+// another, each as its taw.json says.
+func (m Model) askUpdateAll(p actions.FleetPlan) (tea.Model, tea.Cmd) {
 	task, err := m.deps.Actions.UpdateAllTask(p)
 	if err != nil {
 		m.setFlash(err.Error(), true)

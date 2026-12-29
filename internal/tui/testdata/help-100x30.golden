@@ -9,7 +9,7 @@
    │  /   filter           L      check production    t terminal          S apply Tier 1       │    
    │  r   refresh          w      work on it          b site              u update this site   │    
    │  :   all actions      s      start/stop          B wp-admin          A update with agent  │    
-   │  o   last output      R      restart             P production        U update all         │    
+   │  o   last output      R      restart             P production        U rollout            │    
    │  n   new site         M      merge PR            g GitHub            h hand off           │    
    │  z   restore point    D      site's branch       G PRs               c copy prompt        │    
    │  x   undo publish     C      pull content        F comments          X resolve comments   │    
@@ -27,4 +27,4 @@
    │  — ✓ ▲2 ✗  sync: not checked, matches taw-theme, Tier 1 paths differ, check failed        │    
    │  ● ◐ ✗ —  live: verified, answering but unverified, refused or down, no production URL    │    
 
- enter details • > chat • t terminal • U update all • : all actions • / filter • ? help • q quit
+ enter details • > chat • t terminal • U rollout • : all actions • / filter • ? help • q quit

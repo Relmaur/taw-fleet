@@ -61,6 +61,14 @@ func (c *Client) Merge(ctx context.Context, repo string, pr site.PullRequest) (M
 	return Merged{SHA: res.SHA, Method: method}, nil
 }
 
+// ClosePR closes a pull request without merging it, saying why.
+func (c *Client) ClosePR(ctx context.Context, repo string, number int, comment string) error {
+	if err := c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", repo, number), map[string]any{"body": comment}, nil); err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/pulls/%d", repo, number), map[string]any{"state": "closed"}, nil)
+}
+
 // DeleteBranch deletes a branch. One that's already gone (the repository
 // deletes merged branches itself) is fine.
 func (c *Client) DeleteBranch(ctx context.Context, repo, branch string) error {

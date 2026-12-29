@@ -1,0 +1,30 @@
+ ◆ taw-fleet v0.3.0 · 3 sites · 4 themes · 2 running · 1 behind                    updated just now 
+
+    SITE · THEME                  TAW/CORE               SYNC        GIT                            
+────────────────────────────────────────────────────────────────────────────────────────────────────
+▌ ● acme-shop                     1.76.1                 —           main                           
+    acme  classic                                                    2d ago                         
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ○ bistro                        1.59.2 ▲ 1.76.1        —           chore/update-core ±5 ◇ unpushed
+    bistro-theme  classic                                            2d ago                         
+                                                                                                    
+  ● taw                           1.76.1                 —           main                           
+    taw-gutenberg ↗  block                                           2d ago                         
+                                                                                                    
+    taw                           1.76.1                 —           main                           
+    taw-theme  classic                                               2d ago                         
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ ──────────────────────────────────────────────────────────────────────────────────────────────────
+ Take 2 sites to production, one after another?
+   acme.test (merge #7)
+   bistro.test (update to 1.107.0)
+ 1 Take them to production · 2 Pull requests only  1–2 pick · n no
+ 1–2 pick • n no

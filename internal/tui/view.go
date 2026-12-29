@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -49,7 +50,45 @@ func (m Model) render() string {
 	if m.popup != nil {
 		body = m.overlay(body)
 	}
+	if q := m.question(); len(q) > 1 { // the footer has its last line
+		body = m.overBottom(body, q[:len(q)-1])
+	}
 	return m.header() + "\n\n" + body + "\n" + m.footer()
+}
+
+// question is what's being asked, wrapped to the window: a question about
+// production is never cut off. One too long even for that says so.
+func (m Model) question() []string {
+	if m.confirm == "" {
+		return nil
+	}
+	hint := confirmHint(m.onAgent != nil, len(m.choices))
+	if !strings.Contains(m.confirm, "\n") && ansi.StringWidth(" "+m.confirm+hint) <= m.width {
+		return []string{m.confirm}
+	}
+	q := strings.Split(ansi.Wrap(m.confirm, max(m.width-2-ansi.StringWidth(hint), 20), ""), "\n")
+	if room := m.bodyHeight() - 1; len(q)-1 > room && room > 2 {
+		cut := len(q) - 1 - room + 1
+		q = append(append(slices.Clone(q[:room-1]), fmt.Sprintf("… %d more lines: make the window taller to read them all", cut)), q[len(q)-1])
+	}
+	return q
+}
+
+// overBottom puts lines over the end of the body, under a rule.
+func (m Model) overBottom(body string, lines []string) string {
+	p := m.pal
+	rows := strings.Split(body, "\n")
+	rows = rows[:max(len(rows)-len(lines)-1, 0)]
+	rows = append(rows, " "+p.Fg(p.Warn).Render(strings.Repeat("─", max(m.width-2, 0))))
+	bold := lipgloss.NewStyle().Bold(true).Foreground(p.Warn)
+	for i, l := range lines {
+		if i > 0 && strings.HasPrefix(l, " ") { // the details under the question
+			rows = append(rows, " "+l)
+			continue
+		}
+		rows = append(rows, " "+bold.Render(l))
+	}
+	return strings.Join(rows, "\n")
 }
 
 func (m Model) bodyHeight() int { return max(m.height-headerLines-footerLines, 1) }
@@ -701,7 +740,8 @@ func (m Model) footer() string {
 	var status string
 	switch {
 	case m.confirm != "":
-		status = " " + lipgloss.NewStyle().Bold(true).Foreground(p.Warn).Render(m.confirm) + muted.Render(confirmHint(m.onAgent != nil, len(m.choices)))
+		q := m.question()
+		status = " " + lipgloss.NewStyle().Bold(true).Foreground(p.Warn).Render(q[len(q)-1]) + muted.Render(confirmHint(m.onAgent != nil, len(m.choices)))
 	case m.flash != "" && m.flashErr: // a refusal the user just caused beats the busy line
 		status = " " + p.Fg(p.Err).Render("✗ "+m.flash)
 	case m.full.active && m.mode != modeOutput:

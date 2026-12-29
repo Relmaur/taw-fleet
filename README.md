@@ -61,7 +61,7 @@ terminal. When it can't open a window, or the output isn't a terminal, it stays 
 | `b` `B` `P` | open the site, its wp-admin, its production site (when configured) |
 | `g` `G` | open the theme's GitHub repository, its pull requests |
 | `A` | update with agent: Claude Code in a window beside the dashboard, in the theme folder, with the update prompt |
-| `U` | update all: every client TAW theme that needs it, one after another, each as its `taw.json` says (asks first; see [Update every theme at once](#update-every-theme-at-once)) |
+| `U` | rollout: every client site that's ready goes to the newest taw/core in production, one after another; one question first, where `2` only opens the pull requests (see [Rollout](#rollout)) |
 | `h` | show that prompt first; then `A` sends it to Claude Code, `c` copies it |
 | `s` `R` | start or stop the site, restart it (asks first; needs the Local app open) |
 | `y` `S` | check the theme against the taw-theme scaffold (`bin/taw sync`); apply Tier 1 (asks first) |
@@ -126,7 +126,7 @@ taw-fleet handoff <site>  # agent prompt for the theme's update (see below)
 taw-fleet skills <site>   # the theme's Claude Code skills (--json); skills <site> <skill>: the first message that starts one
 taw-fleet work <site>     # site, editor, Vite and browser in one go; --stop undoes it
 taw-fleet prs             # open PRs with their CI, and what each theme has deployed
-taw-fleet rollout --plan  # which sites can go to the newest taw/core on one approval, and why not the others (only reads)
+taw-fleet rollout         # every client site that's ready to the newest taw/core, in production, after one question (--plan only shows it; --only <site>)
 taw-fleet merge <site>    # merge its PR (--pr N when there are several); deploys production
 taw-fleet pull <site>     # production content into the Local site (preview, then asks)
 taw-fleet publish <site>  # Local content to production, after the review in the browser; publish undo, publish history
@@ -382,14 +382,14 @@ Terminal is used instead).
 
 ### Update every theme at once
 
-`U` in the dashboard (or `taw-fleet update --all`) updates every client TAW theme that needs it,
+`U`, then `2` in the dashboard (or `taw-fleet update --all`) updates every client TAW theme that needs it,
 one after another, each the way `u` would: the theme's own `vendor/bin/taw update`, as its
 `taw.json` says, ending in its own pull request. No agent is involved.
 
 - **Which themes:** those behind on taw/core (checked against GitHub right then, not the
   hour-long cache) or with scaffold drift, on their default branch with a clean tree. Left out,
   with the reason: uncommitted changes, another branch, no git, and the umbrella's own
-  scaffolds. `U` lists both and asks first.
+  scaffolds. It lists both and asks first.
 - **The screen:** one line per theme (`◷` waiting, the running one with its bar and step, `✓`
   with its pull request, `✗` with the step that stopped it) and the overall progress. `↑`/`↓`
   and `enter` show a theme's steps, `o` its pull request, `r` its report, `l` the full log. `esc`
@@ -788,7 +788,7 @@ account by folder; taw-fleet never picks one.
 When taw-fleet runs in a [Herdr](https://herdr.app) terminal (`HERDR_ENV=1` or `HC_TERMINAL_ID` set)
 and `herdr-app status` answers, whatever it opens becomes a **tab in the same Herdr space** instead
 of a new terminal window: the chat (`>`, Claude Code in the fleet folder or the theme's folder),
-hand-offs and site skills (`hand-off acme`, `comments acme`), the update-all run (`update all`),
+hand-offs and site skills (`hand-off acme`, `comments acme`), the rollout (`rollout`),
 `work`'s Vite (`vite acme`) and a new dashboard (`taw-fleet`). Each tab's terminal is labelled
 `role=fleet-<kind> site=<site> fleet=<fleet>` (kind: chat, handoff, update, work, run). When Herdr
 doesn't answer, the window opens as before. Outside Herdr nothing changes.
@@ -820,7 +820,7 @@ end of the window after every fleet, under a rule and a **TAW ecosystem** headin
 the Local site they live in after), and have no production or client feedback, since they're the
 scaffolds client sites are made from.
 The header sums up the fleet's client sites (sites, running, behind on taw/core) and, beside it, the fleet's actions
-as icons: update all (**U**), a new site (**n**) and Claude in the fleet's folder (**>**). With several
+as icons: the rollout (**U**), a new site (**n**) and Claude in the fleet's folder (**>**). With several
 fleets they act on the selected site's fleet; each icon's tooltip names it. The selected site's details
 start with its own icons (Claude, a skill · editor, Finder, terminal · the site, wp-admin, production,
 the repository), then a card for each part: Local and production (side by side when there's room),
@@ -841,7 +841,7 @@ theme, git & GitHub, client feedback, findings, notes and actions, each with its
   site, apply the scaffold, merge (when the theme has one pull request), start/stop (**s**), restart
   (**R**), back to the site's branch (**D**). What has to show you something before you decide asks
   in its tab instead, after showing it: pull's preview, undo's list, which restore point, which pull
-  request when there are several, update all's list of what it leaves out, publish's review in your
+  request when there are several, the rollout's list of sites, publish's review in your
   browser.
 - Start/stop, restart and the branch switch run in the background; a notification says how it went.
 - Claude Code: **c** in the theme's folder and **>** in the fleet's folder open in the split below
@@ -963,14 +963,28 @@ The detail pane lists the pull requests, the deploy, and the commits not deploye
 - **Follows the deploy:** the dashboard checks GitHub every 15 seconds and says when production has the merge, or that CI or the deploy failed. Then it re-checks the live site.
 - **Reminds you about the page cache:** while it deploys, the MERGE section says to clear the page cache once production has the merge, not before; then it says to clear it now (Hummingbird, WP Rocket, the host's). A cache cleared during the deploy is rebuilt from the old code. `taw-fleet merge` (which doesn't wait) ends with taw/core's same sentence.
 
-## Rollout plan
+## Rollout
 
-`taw-fleet rollout --plan` sorts every client theme for bringing the fleet to the newest taw/core. It only reads: no update, merge or deploy runs.
-- **Safe:** one approval could take it to production. Either its default branch is clean and already deployed, or its update's pull request (`taw/update-…`) is open, passed CI, and changes only `composer.lock`.
+`U` (or `taw-fleet rollout`) takes every client site that's ready to the newest taw/core, in production, on one approval. No agent is involved. `taw-fleet rollout --plan` only shows what it would do.
+
+The plan sorts every client theme:
+- **Safe:** its default branch is clean and already deployed, or its update's pull request (`taw/update-…`) is open, passed CI, and changes only `composer.lock`.
 - **Look first:** anything else, each with its reasons: uncommitted work, CI that failed or never ran, a conflict, other work waiting to deploy, no production URL, a `taw.json` that doesn't deliver by pull request.
-- **Duplicates:** the weekly Framework Sync pull request (`framework-sync/auto`) that an update replaces, to close once the update is merged.
+- **Duplicates:** the weekly Framework Sync pull request (`framework-sync/auto`) that an update replaces. The rollout closes it once the update is live.
 
-It's stricter than `M`, which also merges a pull request with no CI. To keep a site out of every rollout, set `rollout = false` under its `[sites.<folder>]` in the settings.
+One question names every site and what's left out. In the dashboard, `1` takes them to production and `2` only opens the pull requests ([Update every theme at once](#update-every-theme-at-once)). Then, one site at a time:
+1. The live site must answer with a verified signature, or the result couldn't be checked.
+2. The update runs, as `u` would, and opens its pull request. One that ran migrations or leaves steps for a person stops there.
+3. CI has to pass. Then everything is checked again, on what GitHub and this Mac say right then: the same commit, only `composer.lock`, no conflict, nothing else waiting to deploy.
+4. The merge, as `M` does it, and the deploy.
+5. The live site must say the new taw/core version, signed, and its home page must answer 200.
+
+- **A site that stops before its merge** doesn't stop the others. Its pull request or its report waits for you.
+- **A site that fails after its merge** stops the rest: nothing else merges. taw-fleet never rolls back on its own. To undo one, revert its merge on GitHub, which deploys the version before.
+- **Interrupted, or fixed a failed one?** Run it again. It looks at what's there, and first checks what was merged but never seen live. Records are in `~/TAW Fleet/rollouts/`; only one rollout runs at a time.
+- **The page caches are yours to clear** at the end; it lists the sites.
+
+It's stricter than `M`, which also merges a pull request with no CI. `--only <site>` (repeatable) narrows it, which is how to try a new release on one site first. To keep a site out of every rollout, set `rollout = false` under its `[sites.<folder>]` in the settings. `taw-fleet rollout` exits 1 when a site didn't make it.
 
 ## Pull production content
 

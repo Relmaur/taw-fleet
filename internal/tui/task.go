@@ -141,6 +141,19 @@ func (m Model) onTaskEvent(ev taskEventMsg) (tea.Model, tea.Cmd) {
 			m, cmds = model.(Model), append(cmds, cmd)
 		}
 	}
+	if ro, ok := ev.sum.Report.(actions.RolloutOutcome); ok && ev.err == nil {
+		if len(ro.Updates) > 0 {
+			m = m.offerFinishAll(ro.Updates)
+		}
+		if m.deps.GitHub != nil {
+			model, cmd := m.fetchRepos(true)
+			m, cmds = model.(Model), append(cmds, cmd)
+		}
+		if m.deps.Live != nil {
+			model, cmd := m.fetchLive(true)
+			m, cmds = model.(Model), append(cmds, cmd)
+		}
+	}
 	if o, ok := ev.sum.Report.(actions.UpdateOutcome); ok && ev.err == nil {
 		if o.Stopped() {
 			m = m.offerFinish(o)

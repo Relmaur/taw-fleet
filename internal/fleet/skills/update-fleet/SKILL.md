@@ -1,6 +1,6 @@
 ---
 name: update-fleet
-description: Bring every TAW site up to date, end to end. Updates every theme that's behind (what U does), deals with the ones that stop, merges the update pull requests that pass and follows each deploy, one site at a time, asking before each merge. Triggers on: "update the fleet", "update every site", "update all the sites", "bring everything up to date", "roll out the new taw/core".
+description: Bring every TAW site up to date, end to end. Updates every theme that's behind (what U then 2 does), deals with the ones that stop, merges the update pull requests that pass and follows each deploy, one site at a time, asking before each merge. Triggers on: "update the fleet", "update every site", "update all the sites", "bring everything up to date", "roll out the new taw/core".
 owner: taw-fleet
 ---
 
@@ -21,7 +21,7 @@ Tell the person what will be updated and what's left out, and why.
 
 ## 2. Update
 
-Call `update_all` (`U`, `taw-fleet update --all`). It asks once, then updates one theme after
+Call `update_all` (`U` then `2`, `taw-fleet update --all`). It asks once, then updates one theme after
 another: a new branch, taw/core, the framework files, the migrations, the checks, a commit and a
 pull request. A theme that stops doesn't stop the others. A restore point is saved before each.
 

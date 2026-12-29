@@ -23,6 +23,10 @@ const (
 	StepNone = "none" // never reached: the update stopped before it
 )
 
+// StepLine starts a line that names the step beginning, by its key: a
+// rollout's own steps, around the update's.
+const StepLine = "» "
+
 // StepEvent is what one progress line of `bin/taw update` says: a step
 // starts (Key set), or the running step ends (Key empty).
 type StepEvent struct {
@@ -97,6 +101,8 @@ func ParseProgress(line string) (StepEvent, bool) {
 		return StepEvent{Key: "migrations", State: StepRun}, true
 	case strings.HasPrefix(line, "Check: "):
 		return StepEvent{Key: "check:" + strings.TrimPrefix(line, "Check: "), State: StepRun}, true
+	case strings.HasPrefix(line, StepLine):
+		return StepEvent{Key: strings.TrimPrefix(line, StepLine), State: StepRun}, true
 	case strings.HasPrefix(line, "Pushing ") && strings.HasSuffix(line, " and opening a pull request"):
 		return StepEvent{Key: "deliver", State: StepRun}, true
 	case strings.HasPrefix(trimmed, "✓ "):

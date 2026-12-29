@@ -51,7 +51,7 @@ func newKeyMap() keyMap {
 		Handoff:     key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "hand off")),
 		Copy:        key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "copy prompt")),
 		Agent:       key.NewBinding(key.WithKeys("A"), key.WithHelp("A", "update with agent")),
-		UpdateAll:   key.NewBinding(key.WithKeys("U"), key.WithHelp("U", "update all")),
+		UpdateAll:   key.NewBinding(key.WithKeys("U"), key.WithHelp("U", "rollout")),
 		StartStop:   key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start/stop")),
 		Restart:     key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "restart")),
 		Work:        key.NewBinding(key.WithKeys("w"), key.WithHelp("w", "work on it")),
