@@ -44,10 +44,18 @@ var checkLabels = map[string]string{
 }
 
 // NeedsBridge says whether the theme's taw/core predates the one-step
-// update, so taw-fleet gets it into vendor/ first (Runner.Update).
+// update, or the update that also brings a companion it needs, so taw-fleet
+// gets the newest into vendor/ first (Runner.Update).
 func NeedsBridge(t site.Theme) bool {
 	installed, _ := composer.InstalledVersion(t.RealPath, composer.CorePackage)
-	return installed == "" || composer.Older(installed, MinOneStep)
+	if installed == "" || composer.Older(installed, MinOneStep) {
+		return true
+	}
+	// Its own update would leave an old companion behind for one more release.
+	comp, _ := composer.InstalledVersion(t.RealPath, companionPackage)
+	pol, err := ReadPolicy(t.RealPath)
+	return comp != "" && composer.Older(comp, minCompanion) && composer.Older(installed, minCompanionUpdate) &&
+		!composer.Older(t.Core.Latest, minCompanionUpdate) && t.Core.Latest != "" && err == nil && pol.Core == "minor"
 }
 
 // UpdatePlan lists the steps an update of the theme will go through, as its
@@ -55,7 +63,7 @@ func NeedsBridge(t site.Theme) bool {
 func UpdatePlan(t site.Theme, pol Policy, bridge bool) []Step {
 	var steps []Step
 	if bridge {
-		steps = append(steps, Step{"prepare", "Get the one-step update"})
+		steps = append(steps, Step{"prepare", "Get the newest updater"})
 	}
 	steps = append(steps, Step{"branch", "New branch"}, Step{"core", "Update taw/core"})
 	if t.Kind == site.KindClassic && pol.Scaffold != "off" {
@@ -86,7 +94,7 @@ func UpdatePlan(t site.Theme, pol Policy, bridge bool) []Step {
 func ParseProgress(line string) (StepEvent, bool) {
 	trimmed := strings.TrimSpace(line)
 	switch {
-	case strings.Contains(line, "has no one-step update: getting the newest into vendor/"):
+	case strings.Contains(line, ": getting the newest into vendor/"):
 		return StepEvent{Key: "prepare", State: StepRun}, true
 	case strings.HasPrefix(line, "Working on a new branch, "):
 		detail := strings.TrimSuffix(strings.TrimPrefix(line, "Working on a new branch, "), ")")

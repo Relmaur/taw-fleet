@@ -270,7 +270,7 @@ func summarizeUpdate(t site.Theme, rep taw.UpdateReport) Summary {
 		lines = append(lines, "taw/core "+from+" → "+to)
 	}
 	if rep.Bridged != "" {
-		lines = append(lines, "  (its taw/core had no one-step update: vendor/ got the newest first, so this one was a single step too)")
+		lines = append(lines, "  (vendor/ got the newest first, so its update did everything in one step)")
 	}
 	if len(rep.Changed) > 0 {
 		lines = append(lines, fmt.Sprintf("%d %s changed, committed on %s", len(rep.Changed), plural(len(rep.Changed), "file", "files"), rep.Branch))

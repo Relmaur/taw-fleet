@@ -231,7 +231,7 @@ func (m Model) mergeSection(target string, width int) string {
 			"    "+muted.Render("clear the page cache once it's on "+to+", not before"))
 	case "deployed":
 		lines = append(lines, "  "+ok1+" on "+to+muted.Render("  "+clock(st.ended.Sub(st.merged))+" after the merge"),
-			"  "+p.Fg(p.Warn).Render("▲")+" clear the page cache now"+muted.Render(": Hummingbird, WP Rocket, the host's"))
+			"  "+p.Fg(p.Warn).Render("▲")+" clear the page cache now"+muted.Render(": taw-fleet purge <site>, or in WordPress"))
 	case "merged":
 		lines = append(lines, "  "+muted.Render("no deploy workflow: nothing reaches production on its own"))
 	case "failed":

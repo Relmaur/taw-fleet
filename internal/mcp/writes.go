@@ -81,6 +81,8 @@ var WriteTools = []WriteDoc{
 		"Every client TAW theme that needs an update, one after another, each as its taw.json says, each ending in its own pull request. A theme that stops doesn't stop the others.", false, false},
 	{"merge_pr", "Merge a pull request", "taw-fleet merge <site> [--pr N]", "M",
 		"Merges the theme's pull request on GitHub, which deploys production when the theme has a deploy workflow; then brings this Mac onto the default branch.", true, false},
+	{"purge_cache", "Clear a site's page caches", "taw-fleet purge <site>", "",
+		"Clears the live site's page caches through its companion (0.5.1+), then checks that the home page no longer comes from a cache. Only once a deploy has finished: a cache cleared while it runs is rebuilt from the old code.", true, false},
 	{"site_branch", "Back to the site's branch", "taw-fleet branch <site>", "D",
 		"Switches the theme to its default branch; a branch that tracks another repository is deleted when it has nothing of its own. Refused with uncommitted changes.", false, false},
 	{"start_site", "Start a site", "taw-fleet start <site>", "s",
@@ -241,6 +243,7 @@ func addWrites(s *sdk.Server, d Deps, tk *tokens) {
 	}
 	site("update_site", "update")
 	site("site_branch", "branch")
+	site("purge_cache", "purge")
 	site("start_site", "start")
 	site("stop_site", "stop")
 	site("sync_apply", "sync", "--apply")

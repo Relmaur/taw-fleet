@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Relmaur/taw-fleet/internal/github"
+	"github.com/Relmaur/taw-fleet/internal/live"
 	"github.com/Relmaur/taw-fleet/internal/notes"
 	"github.com/Relmaur/taw-fleet/internal/restore"
 	"github.com/Relmaur/taw-fleet/internal/rollout"
@@ -25,7 +26,14 @@ type World interface {
 	Repos(ctx context.Context, repos []string) map[string]site.RepoState
 	Local(ctx context.Context, slug, theme string) (site.Site, site.Theme, error)
 	Live(ctx context.Context, slug, url string) site.Production
-	Home(ctx context.Context, url string) (int, error) // the home page's HTTP status
+	Home(ctx context.Context, url string) (Page, error)
+	Purge(ctx context.Context, slug, url string) (live.Purged, error)
+}
+
+// Page is how a site's home page answers a visitor.
+type Page struct {
+	Status int
+	Cached bool // it came from a page cache
 }
 
 // The steps a rollout adds around an update's.
@@ -34,7 +42,8 @@ var (
 	stepCI     = taw.Step{Key: "ci", Label: "CI on the pull request"}
 	stepMerge  = taw.Step{Key: "merge", Label: "Merge"}
 	stepDeploy = taw.Step{Key: "deploy", Label: "Deploy to production"}
-	stepVerify = taw.Step{Key: "verify", Label: "Check the live site"}
+	stepVerify = taw.Step{Key: "verify", Label: "Check the live version"}
+	stepCache  = taw.Step{Key: "cache", Label: "Clear the page cache"}
 )
 
 // How long a rollout waits, looking again every RolloutPoll.
@@ -82,6 +91,13 @@ func (a *Actions) PlanRollout(ctx context.Context, sites []site.Site, only []str
 		}
 		cancel()
 	}
+	for _, s := range mine {
+		for i := range s.Themes { // what's newest now, not when the list was read
+			if latest != "" {
+				s.Themes[i].Core.Latest = latest
+			}
+		}
+	}
 	plan := RolloutPlan{Entries: rollout.Plan(rollout.Input{Sites: mine, Latest: latest, Policy: taw.ReadPolicy,
 		Production: func(slug string) string { return a.Config.Site(slug).ProductionURL },
 		Off: func(slug string) bool {
@@ -127,13 +143,13 @@ type RolloutOutcome struct {
 
 func (j RolloutJob) steps(pol taw.Policy) []taw.Step {
 	if j.Merge != nil {
-		return []taw.Step{stepDeploy, stepVerify}
+		return []taw.Step{stepDeploy, stepVerify, stepCache}
 	}
 	steps := []taw.Step{stepBefore}
 	if j.Entry.Action == rollout.Update {
 		steps = append(steps, taw.UpdatePlan(j.Theme, pol, taw.NeedsBridge(j.Theme))...)
 	}
-	return append(steps, stepCI, stepMerge, stepDeploy, stepVerify)
+	return append(steps, stepCI, stepMerge, stepDeploy, stepVerify, stepCache)
 }
 
 func (j RolloutJob) words() string {
@@ -286,7 +302,22 @@ func (r *roller) one(ctx context.Context, j RolloutJob, it *rollout.Item) error 
 	if err := r.verified(ctx, it); err != nil {
 		return err
 	}
-	r.say("  ✓ taw/core %s, home page 200", bareVersion(it.Core))
+	r.say("  ✓ taw/core %s", bareVersion(it.Core))
+	if err := r.step(it, stepCache); err != nil {
+		return err
+	}
+	// Before the home page's check, which then sees the new code. Not being
+	// able to clear it is only something left to do by hand.
+	_, it.CacheByHand = r.a.clearCache(ctx, it.Site, it.Production)
+	it.CacheCleared = it.CacheByHand == ""
+	if err := r.homeAnswers(ctx, it); err != nil {
+		return err
+	}
+	if it.CacheCleared {
+		r.say("  ✓ cache cleared, home page 200")
+	} else {
+		r.say("  – not run here (%s)", it.CacheByHand)
+	}
 	r.closeWeekly(ctx, it)
 	return nil
 }
@@ -498,7 +529,7 @@ func (r *roller) deployed(ctx context.Context, it *rollout.Item) error {
 	})
 }
 
-// verified checks what visitors and the companion get.
+// verified checks that the live site runs the version it should.
 func (r *roller) verified(ctx context.Context, it *rollout.Item) error {
 	if it.Core == "" {
 		_, t, err := r.a.World.Local(ctx, it.Site, it.Theme)
@@ -518,11 +549,18 @@ func (r *roller) verified(ctx context.Context, it *rollout.Item) error {
 		case bareVersion(p.TawCore) != bareVersion(it.Core):
 			return false, fmt.Sprintf("the live site says taw/core %s, not %s", bareVersion(p.TawCore), bareVersion(it.Core)), nil
 		}
-		code, err := r.a.World.Home(ctx, it.Production)
+		return true, "", nil
+	})
+}
+
+// homeAnswers checks what a visitor gets.
+func (r *roller) homeAnswers(ctx context.Context, it *rollout.Item) error {
+	return r.wait(ctx, waitLive, func(int) (bool, string, error) {
+		page, err := r.a.World.Home(ctx, it.Production)
 		if err != nil {
 			return false, "the home page: " + err.Error(), nil
 		}
-		return code == 200, fmt.Sprintf("the home page answers %d", code), nil
+		return page.Status == 200, fmt.Sprintf("the home page answers %d", page.Status), nil
 	})
 }
 
@@ -570,7 +608,9 @@ func summarizeRollout(r *roller) Summary {
 		case rollout.Live:
 			live++
 			mark = "✓"
-			caches = append(caches, bareHost(it.Production))
+			if !it.CacheCleared {
+				caches = append(caches, bareHost(it.Production))
+			}
 		case rollout.Nothing:
 			nothing++
 			mark = "–"
@@ -583,6 +623,9 @@ func summarizeRollout(r *roller) Summary {
 			mark = "–"
 		}
 		lines = append(lines, mark+" "+it.Site+": "+it.Words())
+		if it.State == rollout.Live && it.CacheByHand != "" {
+			lines = append(lines, "    "+it.CacheByHand)
+		}
 		for _, n := range it.Notes {
 			lines = append(lines, "    "+n)
 		}

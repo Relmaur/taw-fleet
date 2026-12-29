@@ -256,6 +256,7 @@ func TestWritesAskFirst(t *testing.T) {
 		{"create_repo", map[string]any{"site": "acme-bakery", "owner": "EmeLambda", "name": "bakery--theme"}, "repo acme-bakery --owner EmeLambda --name bakery--theme"},
 		{"create_site", map[string]any{"name": "Acme Bakery", "kind": "block", "domain": "bakery.local", "admin_email": "a@b.co"}, "create Acme Bakery --block --domain bakery.local --admin-email a@b.co --no-password"},
 		{"restore_site", map[string]any{"site": "ls-mxico", "point": "20261012-180000-update"}, "restore ls-mxico 20261012-180000-update"},
+		{"purge_cache", map[string]any{"site": "acme-bakery"}, "purge acme-bakery"},
 		{"trust_production", map[string]any{"site": "acme-bakery"}, "live trust acme-bakery"},
 		{"publish_content", map[string]any{"site": "acme-bakery"}, "publish acme-bakery --no-review"},
 		{"publish_undo", map[string]any{"site": "acme-bakery"}, "publish undo acme-bakery"},

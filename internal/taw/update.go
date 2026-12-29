@@ -21,6 +21,14 @@ import (
 // takes Local's paths, which have spaces, through --composer.
 const MinOneStep = "v1.91.2"
 
+// The first taw/core whose update brings the companion along, and the first
+// companion worth bringing: it clears the page caches.
+const (
+	minCompanionUpdate = "v1.108.0"
+	minCompanion       = "v0.5.1"
+	companionPackage   = "taw/hub-companion"
+)
+
 // OneStepTimeout bounds a whole update: Composer, the framework files, the
 // migrations and the checks (phpstan, tests, a front-end build).
 const OneStepTimeout = 20 * time.Minute
@@ -119,7 +127,8 @@ func ReadPolicy(themeDir string) (Policy, error) {
 // the migrations, the checks, a commit, then a pull request (or what the
 // policy says). Its progress lines go to out as they're written.
 //
-// A theme whose taw/core predates the one-step update gets one first, in
+// A theme whose taw/core predates the one-step update, or the one that
+// brings the companion (NeedsBridge), gets the newest first, in
 // vendor/ only: Composer moves taw/core, composer.lock goes back to what
 // git has, and the new `update` then does the real update on its branch
 // (it reads versions from the lock). Never on a dirty tree: the caller
@@ -141,7 +150,11 @@ func (r Runner) Update(ctx context.Context, t site.Theme, out io.Writer) (Update
 		if pol.Core != "minor" {
 			return rep, fmt.Errorf("taw.json keeps taw/core at %q, below the one-step update (taw/core %s): update it by hand (composer update taw/core, then vendor/bin/taw upgrade --apply)", pol.Core, strings.TrimPrefix(MinOneStep, "v"))
 		}
-		_, _ = fmt.Fprintf(out, "taw/core %s has no one-step update: getting the newest into vendor/ first (composer.lock goes back; the update itself commits it)\n", orNone(installed))
+		has := "has no one-step update"
+		if installed != "" && !composer.Older(installed, MinOneStep) {
+			has = "doesn't update the companion"
+		}
+		_, _ = fmt.Fprintf(out, "taw/core %s %s: getting the newest into vendor/ first (composer.lock goes back; the update itself commits it)\n", orNone(installed), has)
 		if err := r.composer(ctx, t, out, "update", "taw/core", "--with-dependencies", "--no-interaction", "--no-progress"); err != nil {
 			return rep, err
 		}
