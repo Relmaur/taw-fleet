@@ -76,6 +76,10 @@ type Site struct {
 	// grouped by. Lower case letters, digits, ":", "_" and "-".
 	Tags []string `toml:"tags"`
 
+	// Rollout = false keeps the site out of `taw-fleet rollout`, always (a
+	// client's own repository, say). Unset = it takes part.
+	Rollout *bool `toml:"rollout"`
+
 	// MovedTo says the site left WordPress, and what it is now ("Laravel on
 	// Forge"). taw-fleet then treats it as having no WordPress production:
 	// Load moves production_url to MovedURL, so live checks, watch, reports,

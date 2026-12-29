@@ -187,6 +187,16 @@ func TestGitHubRules(t *testing.T) {
 		{"ready PR", func(s *site.RepoState) { s.PRs = []site.PullRequest{pr} }, []string{"pr.ready"}},
 		{"failing PR", func(s *site.RepoState) { p := pr; p.Checks = site.ChecksFailing; s.PRs = []site.PullRequest{p} }, []string{"pr.failing"}},
 		{"conflict", func(s *site.RepoState) { p := pr; p.Conflicted = true; s.PRs = []site.PullRequest{p} }, []string{"pr.conflict"}},
+		{"blocked by a rule", func(s *site.RepoState) {
+			p := pr
+			p.Checks, p.MergeState = site.ChecksNone, "blocked"
+			s.PRs = []site.PullRequest{p}
+		}, []string{"pr.blocked"}},
+		{"blocked while CI runs says nothing", func(s *site.RepoState) {
+			p := pr
+			p.Checks, p.MergeState = site.ChecksPending, "blocked"
+			s.PRs = []site.PullRequest{p}
+		}, nil},
 		{"draft and pending say nothing", func(s *site.RepoState) {
 			d, p := pr, pr
 			d.Draft, p.Checks = true, site.ChecksPending

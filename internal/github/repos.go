@@ -78,7 +78,8 @@ const prFields = `nameWithOwner
 defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { state } } } }
 pullRequests(states: OPEN, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
   nodes {
-    number title url isDraft mergeable updatedAt headRefName headRefOid
+    number title url isDraft mergeable mergeStateStatus updatedAt headRefName headRefOid
+    changedFiles files(first: 50) { nodes { path } }
     author { login }
     headRepository { nameWithOwner }
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
@@ -100,11 +101,18 @@ type gqlRepo struct {
 	} `json:"defaultBranchRef"`
 	PullRequests struct {
 		Nodes []struct {
-			Number      int       `json:"number"`
-			Title       string    `json:"title"`
-			URL         string    `json:"url"`
-			IsDraft     bool      `json:"isDraft"`
-			Mergeable   string    `json:"mergeable"`
+			Number     int    `json:"number"`
+			Title      string `json:"title"`
+			URL        string `json:"url"`
+			IsDraft    bool   `json:"isDraft"`
+			Mergeable  string `json:"mergeable"`
+			MergeState string `json:"mergeStateStatus"`
+			Changed    int    `json:"changedFiles"`
+			Files      struct {
+				Nodes []struct {
+					Path string `json:"path"`
+				} `json:"nodes"`
+			} `json:"files"`
 			UpdatedAt   time.Time `json:"updatedAt"`
 			HeadRefName string    `json:"headRefName"`
 			HeadRefOID  string    `json:"headRefOid"`
@@ -180,7 +188,11 @@ func (c *Client) pullRequests(ctx context.Context, repos []string) (map[string]s
 		}
 		for _, n := range g.PullRequests.Nodes {
 			pr := site.PullRequest{Number: n.Number, Title: n.Title, URL: n.URL, Branch: n.HeadRefName, HeadSHA: n.HeadRefOID,
-				Draft: n.IsDraft, Conflicted: n.Mergeable == "CONFLICTING", Updated: n.UpdatedAt, Checks: site.ChecksNone}
+				Draft: n.IsDraft, Conflicted: n.Mergeable == "CONFLICTING", Updated: n.UpdatedAt, Checks: site.ChecksNone,
+				MergeState: strings.ToLower(n.MergeState), ChangedFiles: n.Changed}
+			for _, f := range n.Files.Nodes {
+				pr.Files = append(pr.Files, f.Path)
+			}
 			if n.Author != nil {
 				pr.Author = n.Author.Login
 			}
