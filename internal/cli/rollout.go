@@ -1,70 +1,99 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/Relmaur/taw-fleet/internal/rollout"
 	"github.com/Relmaur/taw-fleet/internal/style"
-	"github.com/Relmaur/taw-fleet/internal/taw"
 )
 
 func newRolloutCmd(d Deps, g *globals) *cobra.Command {
-	var plan, asJSON bool
+	var plan, asJSON, yes bool
+	var only []string
 	cmd := &cobra.Command{
-		Use:   "rollout --plan",
-		Short: "Plan bringing every client site to the newest taw/core",
-		Long: "Sort every client TAW theme for a rollout: the ones that can go through on one approval\n" +
-			"(a clean default branch, or an update's pull request that passed CI and changes only\n" +
-			"composer.lock), and the ones someone should look at first, each with the reason. It also\n" +
-			"names the weekly Framework Sync pull requests an update replaces.\n\n" +
-			"It only reads: no update, merge or deploy runs. Needs a GitHub token (`gh auth login`).\n" +
-			"To keep a site out of every rollout: rollout = false under [sites.<folder>] in the settings.",
-		Example: "  taw-fleet rollout --plan\n  taw-fleet rollout --plan --json",
+		Use:   "rollout",
+		Short: "Take every client site that's ready to the newest taw/core, in production",
+		Long: "Sorts every client TAW theme, asks once, then takes the safe ones to production one after\n" +
+			"another: update, CI, merge, deploy, and a check of the live site (its taw/core version,\n" +
+			"signed, and its home page). Safe is a clean default branch, or an update's pull request\n" +
+			"that passed CI and changes only composer.lock. Right before each merge it all is checked\n" +
+			"again. The others stay as they are, each with its reason.\n\n" +
+			"A site that stops before its merge doesn't stop the others; one that fails after its\n" +
+			"merge does. Nothing is rolled back on its own. Interrupted, or fixed a failed one? Run it\n" +
+			"again: it looks at what's there, and first checks what was merged but never seen live.\n" +
+			"The page caches are yours to clear at the end.\n\n" +
+			"--plan only shows it. Needs a GitHub token (`gh auth login`). To keep a site out of every\n" +
+			"rollout: rollout = false under [sites.<folder>] in the settings.",
+		Example: "  taw-fleet rollout --plan\n  taw-fleet rollout\n  taw-fleet rollout --only ls-mxico",
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if !plan {
-				return errors.New("this version only plans: taw-fleet rollout --plan (then update --all, and merge each site)")
+			if asJSON && !plan {
+				return errors.New("--json goes with --plan")
+			}
+			if g.offline && !plan {
+				return errors.New("a rollout needs GitHub and the live sites: run it without --offline")
 			}
 			a, err := d.actions()
 			if err != nil {
 				return err
 			}
+			if a.CoreLatest = d.coreLatest(g); g.offline {
+				a.CoreLatest, a.World = nil, world{d: d, offline: true}
+			}
 			rep, err := d.scanner(g).Run(cmd.Context())
 			if err != nil {
 				return err
 			}
-			d.applyRepos(cmd, g, &rep)
-			latest := ""
-			if !g.offline { // a release may be newer than the scan's cache
-				ctx, cancel := context.WithTimeout(cmd.Context(), 15*time.Second)
-				latest, err = d.coreLatest(g)(ctx)
-				cancel()
+			for i, q := range only {
+				s, err := rep.Resolve(q)
 				if err != nil {
-					latest = ""
+					return err
 				}
+				only[i] = s.Slug
 			}
-			entries := rollout.Plan(rollout.Input{Sites: rep.Sites, Latest: latest, Policy: taw.ReadPolicy,
-				Production: func(slug string) string { return a.Config.Site(slug).ProductionURL },
-				Off: func(slug string) bool {
-					on := a.Config.Site(slug).Rollout
-					return on != nil && !*on
-				}})
+			pl, err := a.PlanRollout(cmd.Context(), rep.Sites, only)
+			if err != nil {
+				return err
+			}
 			if asJSON {
-				return d.writeJSON(cmd.OutOrStdout(), map[string]any{"themes": entries})
+				return d.writeJSON(cmd.OutOrStdout(), map[string]any{"themes": pl.Entries})
 			}
-			_, err = lipgloss.Fprint(cmd.OutOrStdout(), rolloutPlan(d.palette(), entries))
-			return err
+			words := rolloutPlan(d.palette(), pl.Entries)
+			if plan {
+				words += d.palette().Fg(d.palette().Muted).Render("Only a plan: nothing changed.") + "\n"
+			}
+			if _, err := lipgloss.Fprint(cmd.OutOrStdout(), words); err != nil || plan || len(pl.Jobs) == 0 {
+				return err
+			}
+			task, err := a.RolloutTask(pl)
+			if err != nil {
+				return err
+			}
+			sum, err := runTask(cmd, d, task, yes, task.Ask)
+			if errors.Is(err, errCancelled) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if err := printSummary(cmd, d, sum); err != nil {
+				return err
+			}
+			if sum.Failed {
+				return exitCode(1) // the summary said why
+			}
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&plan, "plan", false, "show the plan; change nothing")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the plan as JSON (with --plan)")
+	cmd.Flags().StringArrayVar(&only, "only", nil, "only this site (repeatable)")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask")
 	return cmd
 }
 
@@ -115,6 +144,5 @@ func rolloutPlan(p style.Palette, entries []rollout.Entry) string {
 	if b.Len() == 0 {
 		return "No client TAW theme here.\n"
 	}
-	b.WriteString(muted.Render("Only a plan: nothing changed.") + "\n")
 	return b.String()
 }

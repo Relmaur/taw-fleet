@@ -12,6 +12,7 @@ import (
 
 	"github.com/Relmaur/taw-fleet/internal/actions"
 	"github.com/Relmaur/taw-fleet/internal/render"
+	"github.com/Relmaur/taw-fleet/internal/rollout"
 	"github.com/Relmaur/taw-fleet/internal/taw"
 )
 
@@ -201,6 +202,17 @@ type batchItem struct {
 	started, ended time.Time
 	lines          []string
 	outcome        *actions.UpdateItemOutcome
+	roll           string // in a rollout, how it ended (rollout.Live…)
+	rollWords      string // and in words
+}
+
+// rolloutEnd reports whether a batch line's status is a rollout's.
+func rolloutEnd(s string) bool {
+	switch s {
+	case rollout.Live, rollout.Nothing, rollout.Stopped, rollout.Failed, rollout.NotRun:
+		return true
+	}
+	return false
 }
 
 // progress routes one line of an update or an update-all's output.
@@ -223,6 +235,16 @@ func (t *taskState) progress(line string, now time.Time) {
 			it := t.batch[t.cur]
 			fields := strings.Fields(strings.TrimPrefix(line, actions.BatchEnd))
 			it.state, it.ended = "done", now
+			if len(fields) >= 2 && rolloutEnd(fields[1]) {
+				it.roll, it.rollWords = fields[1], strings.Join(fields[2:], " ")
+				if it.roll == rollout.Live || it.roll == rollout.Nothing {
+					it.steps.settle(&actions.UpdateOutcome{Report: taw.UpdateReport{Status: "updated"}}, nil, now)
+				} else {
+					it.steps.settle(nil, nil, now)
+				}
+				t.cur = -1
+				return
+			}
 			if len(fields) >= 2 {
 				it.status = fields[1]
 			}
@@ -262,6 +284,9 @@ func (t *taskState) finishSteps(now time.Time) {
 				it.outcome = &res.Items[i]
 			}
 		}
+		if it.roll != "" { // its end line said it all
+			continue
+		}
 		if it.outcome == nil {
 			it.steps.settle(nil, t.err, now)
 			if it.state == "wait" {
@@ -285,6 +310,7 @@ type updateView struct {
 	outcome           *actions.UpdateOutcome
 	err               error
 	lines             []string
+	roll, rollWords   string // a rollout's end
 }
 
 func (m Model) taskView() updateView {
@@ -299,8 +325,9 @@ func (m Model) taskView() updateView {
 }
 
 func (it *batchItem) view() updateView {
-	v := updateView{title: "Update " + it.Label, info: it.Info, steps: it.steps, running: it.state == "run", started: it.started, finished: it.ended, lines: it.lines}
+	v := updateView{title: "Update " + it.Label, info: it.Info, steps: it.steps, running: it.state == "run", started: it.started, finished: it.ended, lines: it.lines, roll: it.roll, rollWords: it.rollWords}
 	switch {
+	case it.roll != "":
 	case it.outcome != nil:
 		v.outcome, v.err = &it.outcome.UpdateOutcome, it.outcome.Err
 	case it.status == "error":
@@ -320,6 +347,9 @@ func (it *batchItem) view() updateView {
 }
 
 func (v updateView) failed() bool {
+	if v.roll != "" {
+		return v.roll != rollout.Live && v.roll != rollout.Nothing
+	}
 	return v.err != nil || (v.outcome != nil && v.outcome.Report.Status != "updated" && v.outcome.Report.Status != "up-to-date")
 }
 
@@ -615,6 +645,10 @@ func (m Model) batchScreen(height int) string {
 
 	// The result: the pull requests, and what stopped.
 	lines = append(lines, " "+faint.Render(strings.Repeat("─", max(m.width-2, 0))))
+	if ro, ok := t.summary.Report.(actions.RolloutOutcome); ok {
+		lines = append(lines, m.rolloutEnd(ro)...)
+		return block(strings.Join(lines, "\n"), m.width, height)
+	}
 	res, _ := t.summary.Report.(actions.UpdateAllOutcome)
 	var prs []string
 	dirW := 0
@@ -640,10 +674,57 @@ func (m Model) batchScreen(height int) string {
 	return block(strings.Join(lines, "\n"), m.width, height)
 }
 
+// rolloutEnd is what a finished rollout leaves for the person.
+func (m Model) rolloutEnd(ro actions.RolloutOutcome) []string {
+	p := m.pal
+	muted, bold := p.Fg(p.Muted), lipgloss.NewStyle().Bold(true)
+	var lines, caches, failed []string
+	for _, it := range ro.Run.Items {
+		switch it.State {
+		case rollout.Live:
+			caches = append(caches, strings.TrimPrefix(it.Production, "https://"))
+		case rollout.Failed:
+			failed = append(failed, it.Site)
+		}
+		for _, n := range it.Notes {
+			lines = append(lines, " "+p.Fg(p.Warn).Render("▲")+" "+it.Site+muted.Render("  "+n))
+		}
+	}
+	if len(caches) > 0 {
+		lines = append(lines, " "+p.Fg(p.Warn).Render("▲ ")+bold.Render("Clear the page cache now")+muted.Render("  ·  Hummingbird, WP Rocket, the host's"), "   "+strings.Join(caches, ", "))
+	}
+	if len(failed) > 0 {
+		lines = append(lines, "", " "+p.Fg(p.Err).Render(p.I.Failed+" ")+bold.Render("Production needs a look: "+strings.Join(failed, ", ")),
+			"   "+muted.Render("To undo one, revert its merge on GitHub: that deploys the version before."),
+			"   "+muted.Render("Once it's fixed, U checks it first."))
+	}
+	if n := len(ro.Updates); n > 0 {
+		lines = append(lines, "", " "+p.Fg(p.Err).Render(p.I.Failed+" ")+bold.Render(fmt.Sprintf("%d %s stopped", n, plural(n, "update", "updates")))+muted.Render("  ·  nothing of theirs was pushed"),
+			"   "+bold.Render("1")+" Fix with Claude"+muted.Render(" (a window each, from its report)")+"     "+bold.Render("2")+" Do it myself"+muted.Render(" (their reports, step by step)"))
+	}
+	if len(lines) == 0 {
+		lines = append(lines, " "+muted.Render(m.task.summary.Headline))
+	}
+	return lines
+}
+
 // itemOutcome is a finished theme's icon and one-line outcome.
 func (m Model) itemOutcome(v updateView) (string, string) {
 	p := m.pal
 	muted := p.Fg(p.Muted)
+	switch v.roll {
+	case "":
+	case rollout.Live:
+		return p.Fg(p.OK).Render(p.I.Done), v.rollWords + muted.Render("  ·  clear its page cache")
+	case rollout.Nothing:
+		return p.Fg(p.OK).Render(p.I.Done), muted.Render(v.rollWords)
+	case rollout.Stopped:
+		return p.Fg(p.Warn).Render("▲"), p.Fg(p.Warn).Render("stopped before merging") + muted.Render("  ·  "+v.rollWords)
+	case rollout.NotRun:
+		return p.Fg(p.Faint).Render("·"), muted.Render(v.rollWords)
+	default:
+		return p.Fg(p.Err).Render(p.I.Failed), p.Fg(p.Err).Render(v.rollWords)
+	}
 	if v.err != nil || v.outcome == nil {
 		msg := "failed"
 		if v.err != nil {

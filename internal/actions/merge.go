@@ -18,6 +18,7 @@ import (
 type Merger interface {
 	Merge(ctx context.Context, repo string, pr site.PullRequest) (github.Merged, error)
 	DeleteBranch(ctx context.Context, repo, branch string) error
+	ClosePR(ctx context.Context, repo string, number int, comment string) error
 }
 
 // MergeResult is a MergeTask's Summary.Report: what to follow next.

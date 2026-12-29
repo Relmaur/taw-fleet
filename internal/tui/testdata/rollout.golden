@@ -1,0 +1,30 @@
+ ◆ taw-fleet v0.3.0 · 3 sites · 4 themes · 2 running · 1 behind                         ⠋ scanning… 
+
+ ⟳ Rollout · 2 sites                                                   ▲ done, some stopped in 0:00 
+                                                                                                    
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  100%  ·  2 of 2 themes          
+                                                                                                    
+  ✓  acme-shop · acme          0:00   live on taw/core 1.107.0  ·  clear its page cache             
+▌ ✗  bistro · bistro-theme     0:00   #9 is merged, but the deploy failed: https://run              
+                                                                                                    
+ ────────────────────────────────────────────────────────────────────────────────────────────────── 
+ ▲ Clear the page cache now  ·  Hummingbird, WP Rocket, the host's                                  
+   acme.test                                                                                        
+                                                                                                    
+ ✗ Production needs a look: bistro                                                                  
+   To undo one, revert its merge on GitHub: that deploys the version before.                        
+   Once it's fixed, U checks it first.                                                              
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ ✗ Rollout: 1 live, 1 failed after merging
+ ↑/↓ enter a theme's steps • l full log • esc back

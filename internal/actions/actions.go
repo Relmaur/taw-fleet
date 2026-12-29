@@ -58,6 +58,9 @@ type Actions struct {
 	Content    ContentSource // fetches production content; nil = not set up
 	Publisher  Publisher     // publishes content to production; nil = not set up
 
+	World       World         // what a rollout looks at; nil = no rollouts
+	RolloutPoll time.Duration // how often a rollout looks again; 0 = 10 s
+
 	// CoreLatest asks GitHub for the newest taw-core, skipping the cache, for
 	// an update-all; nil = keep the scan's answer.
 	CoreLatest func(ctx context.Context) (string, error)

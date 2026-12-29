@@ -18,6 +18,7 @@ import (
 type fakeMerger struct {
 	merged  int
 	deleted string
+	closed  []int
 	err     error
 }
 
@@ -31,6 +32,11 @@ func (f *fakeMerger) Merge(_ context.Context, _ string, pr site.PullRequest) (gi
 
 func (f *fakeMerger) DeleteBranch(_ context.Context, _, branch string) error {
 	f.deleted = branch
+	return nil
+}
+
+func (f *fakeMerger) ClosePR(_ context.Context, _ string, number int, _ string) error {
+	f.closed = append(f.closed, number)
 	return nil
 }
 

@@ -330,6 +330,9 @@ func NewRoot(info BuildInfo, d Deps) *cobra.Command {
 			deps.ActionsErr = err
 		} else {
 			a.CoreLatest = d.coreLatest(g)
+			if g.offline {
+				a.World = nil // U only updates
+			}
 			deps.Actions = a
 			deps.CreateDefaults = a.Config.Create
 			deps.TTY = a.TTY(cmd.Context())

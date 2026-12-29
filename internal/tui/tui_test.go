@@ -25,6 +25,7 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/local"
 	"github.com/Relmaur/taw-fleet/internal/paths"
 	"github.com/Relmaur/taw-fleet/internal/restore"
+	"github.com/Relmaur/taw-fleet/internal/rollout"
 	"github.com/Relmaur/taw-fleet/internal/scan"
 	"github.com/Relmaur/taw-fleet/internal/site"
 	"github.com/Relmaur/taw-fleet/internal/taw"
@@ -493,20 +494,22 @@ func TestBackgroundColorSwitchesPalette(t *testing.T) {
 }
 
 type fakeActions struct {
-	waitReview bool // the publish review waits until stopped
-	published  []actions.Published
-	did        []actions.Kind
-	copied     string
-	launched   string
-	beside     string // the tty Launch was given
-	plan       actions.FleetPlan
-	fleet      *actions.FleetPlan // what LaunchFleet was given
-	doneDir    string             // where Launch says its done files go
-	noClaude   bool
-	refuse     error
-	created    create.Request
-	worked     string // "work acme" / "stop acme", and whether a SiteOp came along
-	restored   string // the restore point RestoreTask was given
+	waitReview  bool // the publish review waits until stopped
+	published   []actions.Published
+	did         []actions.Kind
+	copied      string
+	launched    string
+	beside      string // the tty Launch was given
+	plan        actions.FleetPlan
+	fleet       *actions.FleetPlan // what LaunchFleet was given
+	doneDir     string             // where Launch says its done files go
+	noClaude    bool
+	refuse      error
+	created     create.Request
+	worked      string // "work acme" / "stop acme", and whether a SiteOp came along
+	rollout     actions.RolloutPlan
+	rolloutTask actions.Task
+	restored    string // the restore point RestoreTask was given
 }
 
 func (f *fakeActions) Restores() restore.Store {
@@ -620,6 +623,14 @@ func (f *fakeActions) LaunchSkill(_ context.Context, s site.Site, t site.Theme, 
 }
 
 func (f *fakeActions) PlanFleet(context.Context, []site.Site) actions.FleetPlan { return f.plan }
+
+func (f *fakeActions) PlanRollout(context.Context, []site.Site, []string) (actions.RolloutPlan, error) {
+	return f.rollout, nil
+}
+
+func (f *fakeActions) RolloutTask(actions.RolloutPlan) (actions.Task, error) {
+	return f.rolloutTask, nil
+}
 
 func (f *fakeActions) PlanUpdateAll(context.Context, []site.Site) actions.FleetPlan { return f.plan }
 
@@ -1142,6 +1153,69 @@ func TestUpdateAll(t *testing.T) {
 	m = press(t, m, "esc", "esc")
 	if m.mode != modeTable || !strings.Contains(screen(m), "✓ acme  classic") || !strings.Contains(screen(m), "✗ bistro-theme  classic") {
 		t.Errorf("the rows keep a mark each:\n%s", screen(m))
+	}
+}
+
+func TestRolloutFromU(t *testing.T) {
+	rep := fixtureReport()
+	run := &rollout.Run{Items: []*rollout.Item{
+		{Site: "acme-shop", Production: "https://acme.test", State: rollout.Live, Core: "v1.107.0"},
+		{Site: "bistro", Production: "https://bistro.test", State: rollout.Failed, PR: 9, Reason: "the deploy failed: https://run"},
+	}}
+	f := &fakeActions{doneDir: t.TempDir(), rollout: actions.RolloutPlan{Jobs: make([]actions.RolloutJob, 2)}}
+	steps := []taw.Step{{Key: "ci", Label: "CI on the pull request"}, {Key: "merge", Label: "Merge"}, {Key: "deploy", Label: "Deploy to production"}, {Key: "verify", Label: "Check the live site"}}
+	f.rolloutTask = actions.Task{Title: "Rollout · 2 sites", Writes: true, Ask: "Take 2 sites to production, one after another?\n  acme.test (merge #7)\n  bistro.test (update to 1.107.0)", Batch: []actions.BatchItem{
+		{Target: "a/acme", Label: "acme-shop · acme", Steps: steps}, {Target: "b/bistro", Label: "bistro · bistro-theme", Steps: steps}},
+		Run: func(_ context.Context, out io.Writer) (actions.Summary, error) {
+			for i, l := range []string{"a/acme", "b/bistro"} {
+				_, _ = fmt.Fprintln(out, actions.BatchStart+l+"\n» ci\n  ✓ CI passed\n» merge\n» deploy\n  CI runs on main, then the deploy")
+				if i == 0 {
+					_, _ = fmt.Fprintln(out, "  ✓ production has it\n» verify\n  ✓ 200\n"+actions.BatchEnd+l+" live "+run.Items[0].Words())
+				} else {
+					_, _ = fmt.Fprintln(out, "  ✗ the deploy failed\n"+actions.BatchEnd+l+" "+rollout.Failed+" "+run.Items[1].Words())
+				}
+			}
+			return actions.Summary{Headline: "Rollout: 1 live, 1 failed after merging", Failed: true, Report: actions.RolloutOutcome{Run: run}}, nil
+		}}
+	f.plan = actions.FleetPlan{Themes: []actions.FleetEntry{{Site: rep.Sites[0], Theme: rep.Sites[0].Themes[0]}}}
+	m := runCmd(t, withActions(t, 30, f), keyMsg("U"))
+	golden(t, "rollout-question", screen(m))
+	for _, want := range []string{"Take 2 sites to production, one after another?", "acme.test (merge #7)", "bistro.test (update to 1.107.0)", "1 Take them to production · 2 Pull requests only"} {
+		if !strings.Contains(screen(m), want) {
+			t.Errorf("the whole question shows; missing %q:\n%s", want, screen(m))
+		}
+	}
+	if pr := press(t, m, "2"); !strings.HasPrefix(pr.confirm, "Update 1 themes") {
+		t.Errorf("2 asks the updates' own question: %q", pr.confirm)
+	}
+	if y := press(t, m, "y"); y.task != nil {
+		t.Error("y must not start a rollout: it takes its own key")
+	}
+	nxt, cmd := m.Update(keyMsg("1"))
+	m = drain(t, nxt.(Model), cmd)
+	got := screen(m)
+	golden(t, "rollout", got)
+	for _, want := range []string{"live on taw/core 1.107.0", "clear its page cache", "#9 is merged, but the deploy failed", "Clear the page cache now", "acme.test", "Production needs a look: bistro"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+	m = press(t, m, "down", "enter")
+	if got := screen(m); !strings.Contains(got, "✗  Deploy to production") || !strings.Contains(got, "Check the live site") {
+		t.Errorf("the site's steps:\n%s", got)
+	}
+}
+
+func TestLongQuestionIsNeverCutSilently(t *testing.T) {
+	m := withActions(t, 24, &fakeActions{})
+	h := strings.Count(screen(m), "\n")
+	m.confirm = "Update these? " + strings.Repeat("some-site-name, ", 12) + "last-site"
+	if got := screen(m); !strings.Contains(got, "last-site") || strings.Count(got, "\n") != h {
+		t.Errorf("wrapped, same height:\n%s", got)
+	}
+	m.confirm = "Take them?" + strings.Repeat("\n  a site", 40) + "\n1 Go"
+	if got := screen(m); !strings.Contains(got, "more lines") || !strings.Contains(got, "1 Go") || strings.Count(got, "\n") != h {
+		t.Errorf("too long says so:\n%s", got)
 	}
 }
 

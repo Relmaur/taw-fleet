@@ -9,10 +9,13 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/style"
 )
 
-func TestRolloutOnlyPlans(t *testing.T) {
+func TestRolloutPlansAndRefuses(t *testing.T) {
 	p := fixture(t)
-	if _, err := run(t, p, "rollout"); err == nil || !strings.Contains(err.Error(), "--plan") {
-		t.Errorf("without --plan it must refuse: %v", err)
+	if _, err := run(t, p, "rollout", "--offline"); err == nil || !strings.Contains(err.Error(), "without --offline") {
+		t.Errorf("offline it must refuse: %v", err)
+	}
+	if _, err := run(t, p, "rollout", "--json"); err == nil || !strings.Contains(err.Error(), "--plan") {
+		t.Errorf("--json without --plan: %v", err)
 	}
 	out, err := run(t, p, "rollout", "--plan", "--json", "--offline")
 	var got struct {
@@ -39,7 +42,7 @@ func TestRolloutPlanInWords(t *testing.T) {
 		{Site: "beta", Lane: rollout.Safe, Action: rollout.Update, Core: "v1.105.2", Latest: "v1.107.0"},
 		{Site: "gamma", Lane: rollout.Attention, Reasons: []string{"2 uncommitted change(s)"}},
 	})
-	for _, want := range []string{"merge #41", "acme.test", "weekly #40 is a duplicate", "1.105.2 → 1.107.0", "2 uncommitted", "nothing changed"} {
+	for _, want := range []string{"merge #41", "acme.test", "weekly #40 is a duplicate", "1.105.2 → 1.107.0", "2 uncommitted"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}

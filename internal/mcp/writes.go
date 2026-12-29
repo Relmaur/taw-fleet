@@ -77,7 +77,7 @@ type WriteDoc struct {
 var WriteTools = []WriteDoc{
 	{"update_site", "Update a site", "taw-fleet update <site>", "u",
 		"The whole update of one theme, as its taw.json says (vendor/bin/taw update): a new branch, taw/core, the framework files, the migrations, the checks, one commit, then a pull request.", false, false},
-	{"update_all", "Update every theme", "taw-fleet update --all", "U",
+	{"update_all", "Update every theme", "taw-fleet update --all", "U, then 2",
 		"Every client TAW theme that needs an update, one after another, each as its taw.json says, each ending in its own pull request. A theme that stops doesn't stop the others.", false, false},
 	{"merge_pr", "Merge a pull request", "taw-fleet merge <site> [--pr N]", "M",
 		"Merges the theme's pull request on GitHub, which deploys production when the theme has a deploy workflow; then brings this Mac onto the default branch.", true, false},
