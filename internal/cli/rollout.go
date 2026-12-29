@@ -19,14 +19,14 @@ func newRolloutCmd(d Deps, g *globals) *cobra.Command {
 		Use:   "rollout",
 		Short: "Take every client site that's ready to the newest taw/core, in production",
 		Long: "Sorts every client TAW theme, asks once, then takes the safe ones to production one after\n" +
-			"another: update, CI, merge, deploy, and a check of the live site (its taw/core version,\n" +
-			"signed, and its home page). Safe is a clean default branch, or an update's pull request\n" +
+			"another: update, CI, merge, deploy, a check of the live site (its taw/core version,\n" +
+			"signed), its page cache cleared, and its home page. Safe is a clean default branch, or an update's pull request\n" +
 			"that passed CI and changes only composer.lock. Right before each merge it all is checked\n" +
 			"again. The others stay as they are, each with its reason.\n\n" +
 			"A site that stops before its merge doesn't stop the others; one that fails after its\n" +
 			"merge does. Nothing is rolled back on its own. Interrupted, or fixed a failed one? Run it\n" +
 			"again: it looks at what's there, and first checks what was merged but never seen live.\n" +
-			"The page caches are yours to clear at the end.\n\n" +
+			"Where a page cache couldn't be cleared, it says so at the end.\n\n" +
 			"--plan only shows it. Needs a GitHub token (`gh auth login`). To keep a site out of every\n" +
 			"rollout: rollout = false under [sites.<folder>] in the settings.",
 		Example: "  taw-fleet rollout --plan\n  taw-fleet rollout\n  taw-fleet rollout --only ls-mxico",

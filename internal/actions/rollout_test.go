@@ -12,6 +12,7 @@ import (
 	"github.com/Relmaur/taw-fleet/internal/config"
 	"github.com/Relmaur/taw-fleet/internal/exec"
 	"github.com/Relmaur/taw-fleet/internal/github"
+	"github.com/Relmaur/taw-fleet/internal/live"
 	"github.com/Relmaur/taw-fleet/internal/rollout"
 	"github.com/Relmaur/taw-fleet/internal/site"
 )
@@ -31,6 +32,11 @@ type fakeSite struct {
 	after  []site.RepoState // from its merge
 	live   []site.Production
 	home   int
+
+	cached, stuck    bool // the home page comes from a cache; a purge doesn't change it
+	purged           live.Purged
+	purgeErr         error
+	purges, visitors int
 }
 
 func next[T any](story *[]T) T {
@@ -66,13 +72,27 @@ func (w *fakeWorld) Live(_ context.Context, slug, _ string) site.Production {
 	return next(&w.sites[slug].live)
 }
 
-func (w *fakeWorld) Home(_ context.Context, url string) (int, error) {
+func (w *fakeWorld) Home(_ context.Context, url string) (Page, error) {
 	for _, s := range w.sites {
 		if strings.Contains(url, s.site.Slug) {
-			return s.home, nil
+			hit := s.cached
+			if s.visitors > 0 { // someone got there right after the purge
+				s.visitors--
+				hit = true
+			}
+			return Page{Status: s.home, Cached: hit}, nil
 		}
 	}
-	return 0, errors.New("no such site")
+	return Page{}, errors.New("no such site")
+}
+
+func (w *fakeWorld) Purge(_ context.Context, slug, _ string) (live.Purged, error) {
+	s := w.sites[slug]
+	s.purges++
+	if s.purgeErr == nil && len(s.purged.Purged) > 0 && !s.stuck {
+		s.cached = false
+	}
+	return s.purged, s.purgeErr
 }
 
 const repoOwner = "Acme/"
@@ -97,6 +117,7 @@ func rolloutSite(t *testing.T, slug string) *fakeSite {
 	done := merged
 	done.HeadCI, done.Deploy = site.ChecksPassing, &site.Deploy{Workflow: "Deploy", Deployed: "abcdef123"}
 	return &fakeSite{site: s, theme: th, before: []site.RepoState{st}, after: []site.RepoState{merged, done}, home: 200,
+		cached: true, purged: live.Purged{Purged: []string{"hummingbird"}},
 		live: []site.Production{{Reachable: true, Verified: true, TawCore: "1.107.0"}}}
 }
 
@@ -172,13 +193,64 @@ func TestRolloutTakesAnOpenUpdateLive(t *testing.T) {
 	if !slices.Equal(w.merger.closed, []int{40}) {
 		t.Errorf("closed %v, want only the weekly one", w.merger.closed)
 	}
-	for _, want := range []string{"» ci\n", "» merge\n", "» deploy\n", "» verify\n", BatchEnd + "acme/acme-theme live live on taw/core 1.107.0\n"} {
+	for _, want := range []string{"» ci\n", "» merge\n", "» deploy\n", "» verify\n", "» cache\n", BatchEnd + "acme/acme-theme live live on taw/core 1.107.0  ·  page cache cleared\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if !strings.Contains(strings.Join(sum.Lines, "\n"), "Clear the page cache now (Hummingbird, WP Rocket, the host's): acme.test") {
-		t.Errorf("lines = %q", sum.Lines)
+	if strings.Contains(strings.Join(sum.Lines, "\n"), "Clear the page cache now") || s.purges != 1 {
+		t.Errorf("%d purges, lines = %q", s.purges, sum.Lines)
+	}
+}
+
+// A cache that can't be cleared never fails a rollout: it's left to the
+// person, with the reason. "Cleared" is only said when it was seen.
+func TestRolloutClearsThePageCache(t *testing.T) {
+	cases := map[string]struct {
+		site    func(s *fakeSite)
+		cleared bool
+		why     string
+		purges  int
+	}{
+		"a visitor came first":    {func(s *fakeSite) { s.visitors = 1 }, true, "", 2},
+		"no page cache at all":    {func(s *fakeSite) { s.cached, s.purged = false, live.Purged{} }, true, "", 1},
+		"an old companion":        {func(s *fakeSite) { s.purgeErr = live.ErrNoPurge }, false, "0.5.1 can", 1},
+		"a cache it doesn't know": {func(s *fakeSite) { s.purged = live.Purged{} }, false, "found no cache it knows", 1},
+		"still from the cache":    {func(s *fakeSite) { s.stuck = true }, false, "still comes from the cache", 2},
+		"a layer failed":          {func(s *fakeSite) { s.purged.Failed = map[string]string{"wp-rocket": "no disk"} }, false, "wp-rocket: no disk", 1},
+	}
+	for name, c := range cases {
+		s := rolloutSite(t, "acme")
+		c.site(s)
+		a, _, _ := rolloutSetup(t, s)
+		sum, items, _ := a.rolloutFor(t, s)
+		it, lines := items["acme"], strings.Join(sum.Lines, "\n")
+		if it.State != rollout.Live || sum.Failed || it.CacheCleared != c.cleared || !strings.Contains(it.CacheByHand, c.why) || s.purges != c.purges {
+			t.Errorf("%s: %d purges, %+v", name, s.purges, it)
+		}
+		if byHand := strings.Contains(lines, "Clear the page cache now") && strings.Contains(lines, "acme.test"); byHand == c.cleared {
+			t.Errorf("%s: lines = %s", name, lines)
+		}
+	}
+}
+
+func TestPurgeTask(t *testing.T) {
+	s := rolloutSite(t, "acme")
+	a, _, _ := rolloutSetup(t, s)
+	task, err := a.PurgeTask(s.site)
+	if err != nil || task.Ask != "Clear every page cache on acme.test?" || s.purges != 0 {
+		t.Fatalf("%v %+v", err, task)
+	}
+	sum, err := task.Run(context.Background(), &strings.Builder{})
+	if err != nil || sum.Headline != "acme.test: page cache cleared and checked (hummingbird)" {
+		t.Errorf("%v %+v", err, sum)
+	}
+	s.purgeErr = live.ErrNoPurge
+	if _, err := task.Run(context.Background(), &strings.Builder{}); err == nil || !strings.Contains(err.Error(), "isn't cleared") {
+		t.Errorf("an old companion: %v", err)
+	}
+	if _, err := a.PurgeTask(site.Site{Slug: "other"}); err == nil {
+		t.Error("no production_url: nothing to clear")
 	}
 }
 
@@ -307,6 +379,11 @@ func TestRolloutOneAtATimeAndOnly(t *testing.T) {
 	if err != nil || len(plan.Jobs) != 1 || plan.Jobs[0].Site.Slug != "beta" {
 		t.Fatalf("only: %v %+v", err, plan.Jobs)
 	}
+	a.CoreLatest = func(context.Context) (string, error) { return "v1.108.0", nil }
+	if fresh, err := a.PlanRollout(context.Background(), []site.Site{other.site}, nil); err != nil || fresh.Jobs[0].Theme.Core.Latest != "v1.108.0" {
+		t.Errorf("the newest version is the one just asked for: %v %+v", err, fresh.Jobs)
+	}
+	a.CoreLatest = nil
 	release, err := rollout.Lock(a.RolloutDir())
 	if err != nil {
 		t.Fatal(err)

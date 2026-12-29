@@ -112,7 +112,13 @@ func (pr *Prober) PublishUndo(ctx context.Context, t Target, journal string, dry
 
 // publishCall makes one call with the pinned key and its own timeout, and
 // says what a refusal means.
-func (pr *Prober) publishCall(_ context.Context, t Target, timeout time.Duration, call func(*companion.Client, companion.Site) (companion.Response, error)) (companion.Response, error) {
+func (pr *Prober) publishCall(ctx context.Context, t Target, timeout time.Duration, call func(*companion.Client, companion.Site) (companion.Response, error)) (companion.Response, error) {
+	resp, err := pr.signedCall(ctx, t, timeout, call)
+	return resp, PublishError(t.URL, err)
+}
+
+// signedCall asks a pinned site, and takes only a verified answer.
+func (pr *Prober) signedCall(_ context.Context, t Target, timeout time.Duration, call func(*companion.Client, companion.Site) (companion.Response, error)) (companion.Response, error) {
 	pin, ok := pr.Pins[t.Slug]
 	if !ok {
 		return companion.Response{}, fmt.Errorf("no pinned key for %s: run `taw-fleet live trust %s` first", t.Slug, t.Slug)
@@ -121,7 +127,7 @@ func (pr *Prober) publishCall(_ context.Context, t Target, timeout time.Duration
 	c.HTTP = &http.Client{Timeout: timeout}
 	resp, err := call(&c, companion.Site{URL: t.URL, Pinned: &pin})
 	if err != nil {
-		return resp, PublishError(t.URL, err)
+		return resp, err
 	}
 	if !resp.Verified {
 		return resp, errors.New("production's answer isn't verified")

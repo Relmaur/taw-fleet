@@ -1159,11 +1159,11 @@ func TestUpdateAll(t *testing.T) {
 func TestRolloutFromU(t *testing.T) {
 	rep := fixtureReport()
 	run := &rollout.Run{Items: []*rollout.Item{
-		{Site: "acme-shop", Production: "https://acme.test", State: rollout.Live, Core: "v1.107.0"},
+		{Site: "acme-shop", Production: "https://acme.test", State: rollout.Live, Core: "v1.107.0", CacheByHand: "its companion can't clear caches yet"},
 		{Site: "bistro", Production: "https://bistro.test", State: rollout.Failed, PR: 9, Reason: "the deploy failed: https://run"},
 	}}
 	f := &fakeActions{doneDir: t.TempDir(), rollout: actions.RolloutPlan{Jobs: make([]actions.RolloutJob, 2)}}
-	steps := []taw.Step{{Key: "ci", Label: "CI on the pull request"}, {Key: "merge", Label: "Merge"}, {Key: "deploy", Label: "Deploy to production"}, {Key: "verify", Label: "Check the live site"}}
+	steps := []taw.Step{{Key: "ci", Label: "CI on the pull request"}, {Key: "merge", Label: "Merge"}, {Key: "deploy", Label: "Deploy to production"}, {Key: "verify", Label: "Check the live version"}, {Key: "cache", Label: "Clear the page cache"}}
 	f.rolloutTask = actions.Task{Title: "Rollout · 2 sites", Writes: true, Ask: "Take 2 sites to production, one after another?\n  acme.test (merge #7)\n  bistro.test (update to 1.107.0)", Batch: []actions.BatchItem{
 		{Target: "a/acme", Label: "acme-shop · acme", Steps: steps}, {Target: "b/bistro", Label: "bistro · bistro-theme", Steps: steps}},
 		Run: func(_ context.Context, out io.Writer) (actions.Summary, error) {
@@ -1201,7 +1201,7 @@ func TestRolloutFromU(t *testing.T) {
 		}
 	}
 	m = press(t, m, "down", "enter")
-	if got := screen(m); !strings.Contains(got, "✗  Deploy to production") || !strings.Contains(got, "Check the live site") {
+	if got := screen(m); !strings.Contains(got, "✗  Deploy to production") || !strings.Contains(got, "Check the live version") {
 		t.Errorf("the site's steps:\n%s", got)
 	}
 }

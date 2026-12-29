@@ -127,6 +127,7 @@ taw-fleet skills <site>   # the theme's Claude Code skills (--json); skills <sit
 taw-fleet work <site>     # site, editor, Vite and browser in one go; --stop undoes it
 taw-fleet prs             # open PRs with their CI, and what each theme has deployed
 taw-fleet rollout         # every client site that's ready to the newest taw/core, in production, after one question (--plan only shows it; --only <site>)
+taw-fleet purge acme      # clear a production site's page caches, and check it worked (asks)
 taw-fleet merge <site>    # merge its PR (--pr N when there are several); deploys production
 taw-fleet pull <site>     # production content into the Local site (preview, then asks)
 taw-fleet publish <site>  # Local content to production, after the review in the browser; publish undo, publish history
@@ -936,6 +937,7 @@ only a second call with the same arguments and that token runs it (good for 10 m
 | `publish_undo` | `taw-fleet publish undo <site>` (`x`): the first call says what goes back |
 | `create_repo` | `taw-fleet repo <site>` (`I`): a new site's theme on GitHub |
 | `deploy_key`, `deploy_apply` | `taw-fleet deploy key`, `deploy apply <site> …` (`I` on Deploy): the deploy to any host; `deploy_profiles` and `deploy_test` read |
+| `purge_cache` | `taw-fleet purge <site>`: clears the live site's page caches, and checks |
 | `trust_production` | `taw-fleet live trust <site>`: pins the live site's key (the question shows it) |
 | `link_bugsmash` | `taw-fleet comments link <site> <project>` |
 | `set_tags` | `taw-fleet tag <site> <tag…>` (`T`): replaces the site's tags; an empty list removes them |
@@ -977,12 +979,19 @@ One question names every site and what's left out. In the dashboard, `1` takes t
 2. The update runs, as `u` would, and opens its pull request. One that ran migrations or leaves steps for a person stops there.
 3. CI has to pass. Then everything is checked again, on what GitHub and this Mac say right then: the same commit, only `composer.lock`, no conflict, nothing else waiting to deploy.
 4. The merge, as `M` does it, and the deploy.
-5. The live site must say the new taw/core version, signed, and its home page must answer 200.
+5. The live site must say the new taw/core version, signed.
+6. Its page caches are cleared, and its home page must answer 200, no longer from a cache.
 
 - **A site that stops before its merge** doesn't stop the others. Its pull request or its report waits for you.
 - **A site that fails after its merge** stops the rest: nothing else merges. taw-fleet never rolls back on its own. To undo one, revert its merge on GitHub, which deploys the version before.
 - **Interrupted, or fixed a failed one?** Run it again. It looks at what's there, and first checks what was merged but never seen live. Records are in `~/TAW Fleet/rollouts/`; only one rollout runs at a time.
-- **The page caches are yours to clear** at the end; it lists the sites.
+- **A page cache it can't clear** never fails a rollout. The end lists those sites, each with the reason, for you to clear by hand.
+
+### Clear a page cache
+
+`taw-fleet purge <site>` clears a production site's page caches through its companion (0.5.1+), then checks that the home page no longer comes from a cache. It knows Hummingbird, WP Rocket, LiteSpeed Cache, W3 Total Cache, WP Super Cache, WP Fastest Cache, SiteGround's and WPMU DEV hosting's; a theme adds others with the companion's `taw_hub_companion_cache_layers` filter. After a merge with `M`, wait until the deploy has finished: a cache cleared while it runs is rebuilt from the old code.
+
+The companion travels in the theme's `composer.lock`. From taw/core 1.108 an update brings its fixes along; on an older taw/core, taw-fleet gets the newest one into `vendor/` first, so the first update already does.
 
 It's stricter than `M`, which also merges a pull request with no CI. `--only <site>` (repeatable) narrows it, which is how to try a new release on one site first. To keep a site out of every rollout, set `rollout = false` under its `[sites.<folder>]` in the settings. `taw-fleet rollout` exits 1 when a site didn't make it.
 

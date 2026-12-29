@@ -371,6 +371,36 @@ func TestUpdateTaskBridgesAnOldThemeAndOpensAPullRequest(t *testing.T) {
 	}
 }
 
+// A theme with an old companion, on a taw/core whose update leaves it behind,
+// gets the newest updater first, once; nobody else pays for it.
+func TestAnOldCompanionComesWithTheNextUpdate(t *testing.T) {
+	cases := map[string]struct {
+		core, companion, latest, policy string
+		want                            bool
+	}{
+		"old companion":             {"v1.107.0", "v0.5.0", "v1.108.0", `{}`, true},
+		"it's there already":        {"v1.107.0", "v0.5.1", "v1.108.0", `{}`, false},
+		"its own update does it":    {"v1.108.0", "v0.5.0", "v1.109.0", `{}`, false},
+		"nothing newer brings it":   {"v1.106.0", "v0.5.0", "v1.107.0", `{}`, false},
+		"no companion":              {"v1.107.0", "", "v1.108.0", `{}`, false},
+		"the policy holds taw/core": {"v1.107.0", "v0.5.0", "v1.108.0", `{"update":{"core":"patch"}}`, false},
+	}
+	for name, c := range cases {
+		_, th := fixture()
+		th.RealPath = t.TempDir()
+		th.Core.Latest = c.latest
+		pkgs := `{"name":"taw/core","version":"` + c.core + `"}`
+		if c.companion != "" {
+			pkgs += `,{"name":"taw/hub-companion","version":"` + c.companion + `"}`
+		}
+		mustWriteBody(t, filepath.Join(th.RealPath, "vendor", "composer", "installed.json"), `{"packages":[`+pkgs+`]}`)
+		mustWriteBody(t, filepath.Join(th.RealPath, "taw.json"), c.policy)
+		if got := taw.NeedsBridge(th); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestAStoppedUpdateHandsItsReportToClaude(t *testing.T) {
 	a, f := setup(t, config.Config{})
 	s, th := fixture()

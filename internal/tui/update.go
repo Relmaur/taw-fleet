@@ -682,7 +682,9 @@ func (m Model) rolloutEnd(ro actions.RolloutOutcome) []string {
 	for _, it := range ro.Run.Items {
 		switch it.State {
 		case rollout.Live:
-			caches = append(caches, strings.TrimPrefix(it.Production, "https://"))
+			if !it.CacheCleared {
+				caches = append(caches, "   "+strings.TrimPrefix(it.Production, "https://")+muted.Render("  "+it.CacheByHand))
+			}
 		case rollout.Failed:
 			failed = append(failed, it.Site)
 		}
@@ -691,7 +693,8 @@ func (m Model) rolloutEnd(ro actions.RolloutOutcome) []string {
 		}
 	}
 	if len(caches) > 0 {
-		lines = append(lines, " "+p.Fg(p.Warn).Render("▲ ")+bold.Render("Clear the page cache now")+muted.Render("  ·  Hummingbird, WP Rocket, the host's"), "   "+strings.Join(caches, ", "))
+		lines = append(lines, " "+p.Fg(p.Warn).Render("▲ ")+bold.Render("Clear the page cache now")+muted.Render("  ·  Hummingbird, WP Rocket, the host's"))
+		lines = append(lines, caches...)
 	}
 	if len(failed) > 0 {
 		lines = append(lines, "", " "+p.Fg(p.Err).Render(p.I.Failed+" ")+bold.Render("Production needs a look: "+strings.Join(failed, ", ")),
@@ -715,7 +718,7 @@ func (m Model) itemOutcome(v updateView) (string, string) {
 	switch v.roll {
 	case "":
 	case rollout.Live:
-		return p.Fg(p.OK).Render(p.I.Done), v.rollWords + muted.Render("  ·  clear its page cache")
+		return p.Fg(p.OK).Render(p.I.Done), v.rollWords
 	case rollout.Nothing:
 		return p.Fg(p.OK).Render(p.I.Done), muted.Render(v.rollWords)
 	case rollout.Stopped:

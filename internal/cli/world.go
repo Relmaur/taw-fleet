@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/Relmaur/taw-fleet/internal/actions"
 	"github.com/Relmaur/taw-fleet/internal/live"
 	"github.com/Relmaur/taw-fleet/internal/site"
 )
@@ -45,17 +47,25 @@ func (w world) Live(ctx context.Context, slug, url string) site.Production {
 }
 
 // Home gets the page visitors get, cache and all.
-func (w world) Home(ctx context.Context, url string) (int, error) {
+func (w world) Home(ctx context.Context, url string) (actions.Page, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(url, "/")+"/", nil)
 	if err != nil {
-		return 0, err
+		return actions.Page{}, err
 	}
 	req.Header.Set("User-Agent", "taw-fleet")
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return 0, err
+		return actions.Page{}, err
 	}
-	return res.StatusCode, res.Body.Close()
+	return actions.Page{Status: res.StatusCode, Cached: live.FromCache(res.Header)}, res.Body.Close()
+}
+
+func (w world) Purge(ctx context.Context, slug, url string) (live.Purged, error) {
+	pr, err := w.d.prober(ctx)
+	if err != nil {
+		return live.Purged{}, err
+	}
+	return pr.PurgeCache(ctx, live.Target{Slug: slug, URL: url})
 }

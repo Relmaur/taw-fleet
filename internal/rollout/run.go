@@ -38,17 +38,24 @@ type Item struct {
 	MergedAt   time.Time `json:"merged_at,omitzero"`
 	Superseded []int     `json:"superseded,omitempty"`
 	Core       string    `json:"core,omitempty"` // the taw/core production should answer with
-	State      string    `json:"state"`
-	Step       string    `json:"step,omitempty"`
-	Reason     string    `json:"reason,omitempty"`
-	Notes      []string  `json:"notes,omitempty"`
+	// The page cache, once it's live: cleared and checked, or why it's left to do by hand.
+	CacheCleared bool     `json:"cache_cleared,omitempty"`
+	CacheByHand  string   `json:"cache_by_hand,omitempty"`
+	State        string   `json:"state"`
+	Step         string   `json:"step,omitempty"`
+	Reason       string   `json:"reason,omitempty"`
+	Notes        []string `json:"notes,omitempty"`
 }
 
 // Words is how the theme ended, in one line.
 func (it Item) Words() string {
 	switch it.State {
 	case Live:
-		return "live on taw/core " + strings.TrimPrefix(it.Core, "v")
+		cache := "clear its page cache"
+		if it.CacheCleared {
+			cache = "page cache cleared"
+		}
+		return "live on taw/core " + strings.TrimPrefix(it.Core, "v") + "  ·  " + cache
 	case Nothing:
 		return "nothing to update"
 	case Failed:
